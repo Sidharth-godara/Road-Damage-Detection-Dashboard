@@ -55,7 +55,37 @@ if os.environ.get("SPACE_ID") or os.environ.get("RDD_ONLINE"):
     # the login cookie must be allowed there, which browsers only do for Secure + SameSite=None.
     app.config.update(SESSION_COOKIE_SAMESITE="None", SESSION_COOKIE_SECURE=True)
     from werkzeug.middleware.proxy_fix import ProxyFix
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+    # x_for=1: use the visitor's real IP (from the host's proxy) for rate limiting
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+OPEN_API = {"/api/me"}            # needs no login
+UPLOAD_API = {"/api/detect", "/api/detections"}  # POSTs here count toward the upload limit
+
+
+@app.before_request
+def protect_api():
+    """Every /api route needs a login. Bus sensors may POST /api/detections with the X-API-Key header.
+    On your own computer with no RDD_SENSOR_KEY set, that POST stays open so the bus simulator works."""
+    path = request.path
+    if not path.startswith("/api/") or path in OPEN_API:
+        return None
+    logged_in = auth.current_user() is not None
+    if not logged_in:
+        sensor_post = request.method == "POST" and path == "/api/detections"
+        local_open = sensor_post and not auth.is_online() and not os.environ.get("RDD_SENSOR_KEY")
+        if not (sensor_post and auth.sensor_key_ok()) and not local_open:
+            return _bad("log in first (or send a valid X-API-Key for sensor data)", 401)
+    if request.method == "POST" and path in UPLOAD_API and not auth.sensor_key_ok():  # trusted buses skip the limit
+        who = "user:" + auth.current_user()["username"] if logged_in else None
+        if auth.is_limited("upload", who):
+            return _bad("too many uploads, wait a few minutes and try again", 429)
+        auth.hit("upload", who)
+    return None
+
+
+@app.context_processor
+def template_flags():
+    return {"demo_users": auth.demo_users_enabled()}
 
 
 def _filters():

@@ -11,11 +11,14 @@ Severity comes from the size of the jolt. The event is POSTed to
 Usage (with the dashboard running in another terminal):
     python scripts/bus_simulator.py
     python scripts/bus_simulator.py --bus KA-57-F-0420 --interval 1 --steps 80
+Online, or when the server has RDD_SENSOR_KEY set, pass the same key:
+    python scripts/bus_simulator.py --url https://your-app --api-key YOUR_KEY   (or set RDD_SENSOR_KEY)
 Tick "Auto-refresh" on the dashboard to watch new purple-ringed markers appear.
 """
 import argparse
 import json
 import math
+import os
 import random
 import time
 import urllib.error
@@ -63,8 +66,11 @@ def classify_jolt(jolt, rng):
     return dtype, sev, round(conf, 2)
 
 
-def post(url, payload):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+def post(url, payload, api_key=""):
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["X-API-Key"] = api_key
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=5) as r:
         return r.status, json.loads(r.read())
 
@@ -76,6 +82,8 @@ def main():
     ap.add_argument("--interval", type=float, default=1.0, help="seconds between sensor readings")
     ap.add_argument("--steps", type=int, default=0, help="stop after N readings (0 = whole route)")
     ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--api-key", default=os.environ.get("RDD_SENSOR_KEY", ""),
+                    help="sensor key the server expects (default: RDD_SENSOR_KEY)")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -95,10 +103,15 @@ def main():
                 "bus_id": args.bus, "notes": f"IMU jolt {jolt:.1f} m/s^2 (simulated accelerometer)",
             }
             try:
-                code, body = post(args.url + "/api/detections", payload)
+                code, body = post(args.url + "/api/detections", payload, args.api_key)
                 tag = "merged" if body.get("merged_with_existing") else "new"
                 sent += 1
                 print(f"[{i:3d}] jolt {jolt:4.1f} m/s^2 -> {dtype:18s} {sev:6s} ({tag}, id {body['detection']['id']})")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 401:
+                    print("The server needs the sensor key: run again with --api-key YOUR_KEY (or set RDD_SENSOR_KEY).")
+                    return
+                print(f"[{i:3d}] server answered {exc.code}: {exc.reason}")
             except urllib.error.URLError as exc:
                 print(f"[{i:3d}] could not reach dashboard: {exc}. Is `python app.py` running?")
                 return

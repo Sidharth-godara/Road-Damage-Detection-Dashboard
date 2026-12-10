@@ -16,6 +16,7 @@ os.environ["RDD_GEOCODE"] = "0"  # no internet calls in tests
 import pytest  # noqa: E402
 
 import app as app_module  # noqa: E402
+import auth  # noqa: E402
 import database as db  # noqa: E402
 from sample_data import make_synthetic_image  # noqa: E402
 
@@ -246,7 +247,7 @@ def test_phone_page_and_phone_report(client):
     body = {"latitude": 12.9352, "longitude": 77.6245, "damage_type": "Pothole", "severity": "High",
             "confidence": 0.9, "data_source": "live_sensor", "bus_id": "Phone-1",
             "notes": "Phone IMU jolt 9.1 m/s2"}
-    # the sensor endpoint stays open (no login) for phones and the bus simulator
+    # on your own computer with no RDD_SENSOR_KEY, the sensor endpoint stays open for the bus simulator
     r = app_module.app.test_client().post("/api/detections", json=body)
     assert r.status_code in (200, 201) and r.json["detection"]["data_source"] == "live_sensor"
 
@@ -272,3 +273,83 @@ def test_area_name_far_from_bengaluru(client):
     r = client.post("/api/detections", json={"latitude": 19.0760, "longitude": 72.8777,
                     "damage_type": "Pothole", "severity": "High", "data_source": "live_sensor"})
     assert r.json["detection"]["area"].startswith("Outside Bengaluru")
+
+
+# ---------------- security (real deployment) ----------------
+SENSOR_BODY = {"latitude": 12.9612, "longitude": 77.6412, "damage_type": "Pothole", "severity": "Low",
+               "confidence": 0.7, "data_source": "live_sensor", "bus_id": "KEY-BUS"}
+
+
+def test_api_needs_login(anon):
+    for path in ("/api/detections", "/api/stats", "/api/priority", "/api/repairs", "/api/meta",
+                 "/api/export.csv", "/api/export.geojson"):
+        assert anon.get(path).status_code == 401, path
+    img = io.BytesIO()
+    make_synthetic_image("Pothole", seed=1)[0].save(img, "JPEG")
+    img.seek(0)
+    r = anon.post("/api/detect", data={"image": (img, "x.jpg"), "latitude": "12.97", "longitude": "77.59"},
+                  content_type="multipart/form-data")
+    assert r.status_code == 401
+    assert anon.get("/api/me").status_code == 200  # still open
+
+
+def test_online_sensor_needs_key(anon, monkeypatch):
+    monkeypatch.setenv("RDD_ONLINE", "1")
+    monkeypatch.setenv("RDD_SENSOR_KEY", "bus-key-123")
+    assert anon.post("/api/detections", json=SENSOR_BODY).status_code == 401
+    assert anon.post("/api/detections", json=SENSOR_BODY, headers={"X-API-Key": "wrong"}).status_code == 401
+    r = anon.post("/api/detections", json=SENSOR_BODY, headers={"X-API-Key": "bus-key-123"})
+    assert r.status_code in (200, 201)
+    # the key only allows adding sensor data, not reading or changing records
+    assert anon.get("/api/detections", headers={"X-API-Key": "bus-key-123"}).status_code == 401
+
+
+def test_online_sensor_closed_without_key(anon, monkeypatch):
+    monkeypatch.setenv("RDD_ONLINE", "1")
+    monkeypatch.delenv("RDD_SENSOR_KEY", raising=False)
+    assert anon.post("/api/detections", json=SENSOR_BODY).status_code == 401
+
+
+def test_demo_accounts_removed_online_and_env_admin(anon, monkeypatch):
+    monkeypatch.setenv("RDD_ONLINE", "1")
+    monkeypatch.delenv("RDD_DEMO_USERS", raising=False)
+    monkeypatch.setenv("RDD_ADMIN_USERNAME", "officer1")
+    monkeypatch.setenv("RDD_ADMIN_PASSWORD", "long-secret-pass")
+    try:
+        auth.init_users()
+        assert auth.get_user("admin") is None and auth.get_user("citizen") is None
+        assert b"admin123" not in anon.get("/admin/login").data
+        r = anon.post("/admin/login", data={"username": "officer1", "password": "long-secret-pass"})
+        assert r.status_code == 302
+        assert anon.get("/api/me").json["user"]["role"] == "official"
+    finally:
+        monkeypatch.setenv("RDD_DEMO_USERS", "1")
+        auth.init_users()  # bring the demo accounts back for the other tests
+
+
+def test_short_env_admin_password_is_refused(monkeypatch):
+    monkeypatch.setenv("RDD_ADMIN_USERNAME", "weakboss")
+    monkeypatch.setenv("RDD_ADMIN_PASSWORD", "short")
+    auth.init_users()
+    assert auth.get_user("weakboss") is None
+
+
+def test_wrong_passwords_are_rate_limited(anon):
+    auth.reset_limits()
+    try:
+        for _ in range(auth.LIMITS["login_fail"][0]):
+            anon.post("/login", data={"username": "citizen", "password": "nope"})
+        r = anon.post("/login", data={"username": "citizen", "password": "citizen123"})
+        assert r.status_code == 429  # even the right password waits until the window passes
+    finally:
+        auth.reset_limits()
+
+
+def test_uploads_are_rate_limited(client):
+    auth.reset_limits()
+    try:
+        for _ in range(auth.LIMITS["upload"][0]):
+            auth.hit("upload", "user:admin")
+        assert client.post("/api/detections", json=SENSOR_BODY).status_code == 429
+    finally:
+        auth.reset_limits()

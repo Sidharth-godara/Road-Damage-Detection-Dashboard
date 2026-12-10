@@ -10,10 +10,15 @@ Before running:
 
 Run:  python deploy_to_huggingface.py        (or double-click deploy_to_huggingface.bat)
 Run it again any time to upload your latest changes.
+
+The first time, answer "y" when it asks about the official login. Online the demo accounts
+(admin / admin123) are switched off, so this is how the real official account is made. It saves
+these as private Space secrets: RDD_ADMIN_USERNAME, RDD_ADMIN_PASSWORD, RDD_SECRET_KEY, RDD_SENSOR_KEY.
 """
 import getpass
 import os
 import re
+import secrets
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -59,6 +64,10 @@ def main():
     print(f"Creating Space {repo_id} ...")
     api.create_repo(repo_id, repo_type="space", space_sdk="docker", exist_ok=True)
 
+    ask = input("Set up (or change) the official login and security keys? Needed the first time [y/N]: ")
+    if ask.strip().lower().startswith("y"):
+        set_secrets(api, repo_id)
+
     print("Uploading files (the model can take a minute) ...")
     api.upload_folder(folder_path=ROOT, repo_id=repo_id, repo_type="space", ignore_patterns=IGNORE,
                       commit_message="Deploy road damage dashboard")
@@ -73,6 +82,26 @@ def main():
     print(f"  Your dashboard:     https://{sub}.hf.space")
     print(f"  Phone sensor mode:  https://{sub}.hf.space/phone")
     print("Open the .hf.space address directly on the phone (not the huggingface.co page).")
+
+
+def set_secrets(api, repo_id):
+    username = input("Official username [officer]: ").strip().lower() or "officer"
+    while True:
+        pw = getpass.getpass("Official password, at least 10 characters (hidden): ")
+        if len(pw) < 10:
+            print("Too short, try again.")
+        elif getpass.getpass("Repeat password: ") != pw:
+            print("Passwords do not match, try again.")
+        else:
+            break
+    sensor_key = secrets.token_urlsafe(24)
+    values = {"RDD_ADMIN_USERNAME": username, "RDD_ADMIN_PASSWORD": pw,
+              "RDD_SECRET_KEY": secrets.token_hex(32), "RDD_SENSOR_KEY": sensor_key}
+    for key, value in values.items():
+        api.add_space_secret(repo_id, key, value)
+    print(f"Saved. Official login: {username} (at /admin/login).")
+    print(f"Bus sensor key (give it only to the bus devices / bus_simulator --api-key):  {sensor_key}")
+    print("Everyone is logged out once, because the login key changed.")
 
 
 if __name__ == "__main__":

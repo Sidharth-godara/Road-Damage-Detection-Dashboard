@@ -3,6 +3,14 @@ const IS_OFFICIAL = (window.CURRENT_USER || {}).role === "official";
 /* dashboard.js - map, filters, stats, charts, priority list, upload & detection */
 "use strict";
 
+/* If the login has expired, any API call answers 401: go back to the login page. */
+const _fetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const r = await _fetch(...args);
+  if (r.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname);
+  return r;
+};
+
 const SEV_COLOR = { Low: "#0aac23", Medium: "#fbb315", High: "#dc3c3d" };
 const REPAIRED_COLOR = "#8c8c8c";
 const SERIES = "#257de0";

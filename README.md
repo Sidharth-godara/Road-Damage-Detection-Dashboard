@@ -44,7 +44,7 @@ plus 21 synthetic road images. To start again from fresh sample data, stop the a
 ```bash
 python -m pytest -q
 ```
-17 tests cover the report's test cases TC01–TC10 (Table 8.1) and the added features.
+32 tests cover the report's test cases TC01–TC10 (Table 8.1), the added features and the security rules.
 
 ---
 
@@ -52,14 +52,36 @@ python -m pytest -q
 
 The dashboard now opens on a login page.
 
-| Page | Who | Demo account | Can do |
+| Page | Who | Demo account (own computer only) | Can do |
 |---|---|---|---|
 | `/login` | Citizen (normal user) | `citizen` / `citizen123` | view map, report damage with a photo, phone sensor mode |
 | `/admin/login` | Municipal official / verifier | `admin` / `admin123` | everything above **plus** change status, correct the AI's damage type, verify repairs |
-| `/register` | New citizen sign-up | - | creates a citizen account |
+| `/register` | New citizen sign-up | - | creates a citizen account (password at least 8 characters) |
 
-Passwords are stored hashed (werkzeug) in the same SQLite database (`users` table). The sensor API
-(`POST /api/detections`) stays open so the bus simulator and phones can send data without logging in.
+Passwords are stored hashed (werkzeug) in the same SQLite database (`users` table).
+
+### Security rules (important when the app is online)
+
+* **Demo accounts are only for your own computer.** When the app runs online (Hugging Face, or `RDD_ONLINE=1`)
+  the demo accounts are switched off and deleted, and their passwords are not shown on the login page.
+  The real official account comes from the settings below, or from `python scripts/create_user.py officer1 --role official`.
+* **Everything needs a login**: every page and every `/api/...` route, including photo upload and the data exports.
+  Only `/api/me` is open.
+* **Bus sensors use a key.** `POST /api/detections` also accepts requests with the header `X-API-Key: <RDD_SENSOR_KEY>`,
+  so buses can send data without a user login (`python scripts/bus_simulator.py --api-key ...`). On your own computer,
+  with no `RDD_SENSOR_KEY` set, it stays open so the simulator works as before.
+* **Rate limits**: 10 wrong passwords per 5 minutes, 5 sign-ups per hour, 30 uploads per 10 minutes (per IP or user).
+  If the server answers "Too many ...", wait a few minutes.
+
+| Setting (environment variable / Space secret) | What it does |
+|---|---|
+| `RDD_SECRET_KEY` | Signs the login cookie. Set a long random value online. |
+| `RDD_ADMIN_USERNAME`, `RDD_ADMIN_PASSWORD` | Creates the official account at start-up (password at least 10 characters). |
+| `RDD_SENSOR_KEY` | Key the bus sensors send in `X-API-Key`. |
+| `RDD_ONLINE=1` | Tells the app it is online (set automatically on Hugging Face). |
+| `RDD_DEMO_USERS=1` or `0` | Force the demo accounts on or off. |
+
+`deploy_to_huggingface.bat` asks for the official username and password and sets all of these for you.
 
 ## 1b. Phone sensor mode (real IMU + GPS from your mobile)
 
@@ -90,6 +112,8 @@ This gives a public `https://...hf.space` address, so phones work anywhere with 
 2. Open <https://huggingface.co/settings/tokens> → **Create new token** → choose **Write** → **Create** → copy the token.
 3. Make sure your model is at `models/road_damage.pt` (optional).
 4. Double-click **`deploy_to_huggingface.bat`**. Paste the token (it stays hidden), press Enter, then press Enter again to accept the name.
+   The first time, answer **y** to "Set up the official login" and choose the official username and password.
+   It also makes the bus sensor key and prints it once. Online, the demo accounts do not work.
 5. Open the "Build progress" link it prints. The first build takes about 5–10 minutes. When it says **Running**, open
    `https://<your-username>-road-damage-dashboard.hf.space` (the address is printed). Add `/phone` for phone sensor mode.
 
@@ -352,7 +376,9 @@ road-damage-dashboard/
 * Repair verification depends on the detector. With the demo detector, a photo taken from far away, a dark shadow,
   or a different angle can give a wrong result. A trained YOLO model makes verification much more reliable. For
   stricter checks you could require two clean photos, or a clean photo plus a supervisor's approval.
-* This is an academic prototype with no login or authentication, so it is not ready for public deployment.
+* Login, rate limits and a sensor key are in place (section 1a), but data is still stored in SQLite and uploaded photos
+  in `static/uploads/`. On free hosts both are wiped when the app restarts, so a real deployment needs a managed
+  database (for example PostgreSQL) and cloud storage for photos, plus backups.
 
 ## 11. Troubleshooting
 

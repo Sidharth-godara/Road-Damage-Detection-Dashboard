@@ -64,8 +64,8 @@
       New here? <a href="/register">Create an account</a> &middot; <a href="/admin/login">Official login</a>
     {% endif %}
   </div>
-  {% if role == 'official' %}<div class="demo">Demo account: <b>admin</b> / <b>admin123</b></div>
-  {% elif role == 'citizen' %}<div class="demo">Demo account: <b>citizen</b> / <b>citizen123</b></div>{% endif %}
+  {% if demo_users and role == 'official' %}<div class="demo">Demo account: <b>admin</b> / <b>admin123</b></div>
+  {% elif demo_users and role == 'citizen' %}<div class="demo">Demo account: <b>citizen</b> / <b>citizen123</b></div>{% endif %}
 </form>
 </body>
 </html>
