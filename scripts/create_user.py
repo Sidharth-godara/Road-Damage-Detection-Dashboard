@@ -4,7 +4,7 @@ create_user.py - create a real account (or reset its password) from the command 
 Use it on the server to make the municipal official accounts, since the demo
 accounts are switched off online.
 
-    python scripts/create_user.py officer1 --role official --name "Ward 12 Engineer"
+    python scripts/create_user.py officer1 --role official --name "Ravi Kumar"
     python scripts/create_user.py ravi --role citizen
 
 The password is asked for twice and is never shown or stored in plain text.

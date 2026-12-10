@@ -450,10 +450,10 @@ def test_add_reset_remove_official(client):
     r = client.post("/admin/users", data={"action": "add", "username": "eng12", "password": "strong-pass-1"})
     assert r.status_code == 400 and auth.get_user("eng12") is None
     r = client.post("/admin/users", data={"csrf": token, "action": "add", "username": "eng12",
-                                          "full_name": "Ward 12 Engineer", "password": "short", "role": "official"})
+                                          "full_name": "Ravi Kumar", "password": "short", "role": "official"})
     assert r.status_code == 400 and auth.get_user("eng12") is None
     r = client.post("/admin/users", data={"csrf": token, "action": "add", "username": "eng12",
-                                          "full_name": "Ward 12 Engineer", "password": "strong-pass-1", "role": "official"})
+                                          "full_name": "Ravi Kumar", "password": "strong-pass-1", "role": "official"})
     assert r.status_code == 200 and auth.get_user("eng12")["role"] == "official"
 
     other = app_module.app.test_client()
