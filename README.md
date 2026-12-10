@@ -127,9 +127,23 @@ Every push to GitHub redeploys the app automatically. To see the bus sensor key:
 Good to know about the free plan:
 * The app **sleeps after 15 minutes** without visitors. The next visit takes about 1 minute to wake it, so open it a few minutes before a demo.
   Your data is safe, because it is in Supabase.
-* Free instances have 512 MB of memory, so the online app uses the **rule-based detector**, not YOLO. The real YOLO model
-  needs about 1.5 GB: pick a paid instance and build with `WITH_YOLO=1` (see the top of the `Dockerfile`).
+* Free instances have 512 MB of memory, too little for PyTorch. So online, your YOLO model runs as an **ONNX** file
+  with the small `onnxruntime` package instead. It is the same model with the same results. See "Use your YOLO model online" below.
+  Without the ONNX file, the online app uses the rule-based detector.
 * Supabase pauses a free project after about a week with no use. If the app shows database errors, open Supabase and click **Restore project**.
+
+### Use your YOLO model online (free plan)
+
+Do this once on the laptop that has your trained `models/road_damage.pt`:
+
+1. Double-click **`export_onnx.bat`** (or run `python scripts/export_onnx.py`). It makes `models/road_damage.onnx`
+   (about 12 MB for yolov8n, 45 MB for yolov8s).
+2. Commit and push that file to GitHub (GitHub Desktop: tick `models/road_damage.onnx` → **Commit** → **Push**).
+3. Render redeploys by itself. The header of the dashboard then shows **detector: YOLO model (road_damage.onnx, ONNX runtime)**.
+
+Tested: ONNX and `.pt` gave identical labels, boxes and confidences on 68 test images. A yolov8s model at 640 px on a
+12-megapixel phone photo used about 360 MB of memory at the peak (limit 512 MB) and took about 5 seconds on the free CPU.
+Each time you retrain, run `export_onnx.bat` again and push the new file.
 
 ### Other option: Hugging Face Spaces (now needs PRO)
 

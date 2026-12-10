@@ -413,7 +413,7 @@ $("reportForm").addEventListener("submit", async (ev) => {
         ? `<p class="hint">Thank you. Only a municipal official can mark a hazard as repaired, so nothing was changed.</p>`
         : `<p class="hint">No open hazard within ${r.verify_radius_m} m of ${loc}, so nothing was changed.</p>`;
     }
-    if (r.engine !== "yolo") html += `<p class="hint">&#9888; This result is from the rule-based demo detector, which is often wrong on
+    if (r.engine === "heuristic") html += `<p class="hint">&#9888; This result is from the rule-based demo detector, which is often wrong on
       real photos. If the type is wrong, correct it in the marker's popup. For real AI detection, train the YOLO model
       (notebooks/train_on_colab.ipynb, README section 6).</p>`;
     html += `<a href="${r.annotated_image}" target="_blank" rel="noopener"><img src="${r.annotated_image}?t=${Date.now()}" alt="annotated result"></a>`;
@@ -432,7 +432,7 @@ $("reportForm").addEventListener("submit", async (ev) => {
 (async function init() {
   state.meta = await fetch("/api/meta").then((r) => r.json());
   const d = state.meta.detector;
-  $("engineBadge").textContent = d.engine === "yolo" ? `detector: ${d.label}` : "detector: demo CV (no trained model)";
+  $("engineBadge").textContent = d.engine !== "heuristic" ? `detector: ${d.label}` : "detector: demo CV (no trained model)";
   $("engineBadge").title = d.label + (d.reason ? ` - ${d.reason}` : "");
   $("verifyRadius").textContent = state.meta.verify_radius_m;
   buildFilters(state.meta);

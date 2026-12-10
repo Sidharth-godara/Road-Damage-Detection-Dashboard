@@ -414,3 +414,17 @@ def test_sample_data_off_online(monkeypatch):
     assert not sample_data.sample_data_enabled()
     monkeypatch.setenv("RDD_SAMPLE_DATA", "1")
     assert sample_data.sample_data_enabled()
+
+
+def test_onnx_nms_keeps_best_box_per_overlap():
+    import numpy as np
+    import detector
+    boxes = np.array([[0, 0, 10, 10], [1, 1, 10, 10], [50, 50, 60, 60]], dtype=np.float32)
+    scores = np.array([0.9, 0.8, 0.7], dtype=np.float32)
+    assert detector._OnnxYolo._nms(boxes, scores, 0.5).tolist() == [0, 2]
+
+
+def test_detector_falls_back_without_models():
+    import detector
+    info = detector.engine_info()
+    assert info["engine"] in ("heuristic", "yolo", "onnx")

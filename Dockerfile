@@ -1,8 +1,9 @@
 # Docker image for Render (free), Hugging Face Spaces, or anywhere Docker runs:
 #   docker build -t rdd . && docker run -p 7860:7860 rdd
 #
-# By default the image is LIGHT (about 300 MB, fits the 512 MB RAM of free hosts) and uses the
-# rule-based detector. To include the real YOLO model (needs about 1.5 GB RAM, a paid instance), build with
+# By default the image is LIGHT (fits the 512 MB RAM of free hosts). It runs your YOLO model from
+# models/road_damage.onnx (make it with export_onnx.bat), or the rule-based detector if that file is missing.
+# To use the .pt model with full PyTorch instead (needs about 1.5 GB RAM, a paid instance), build with
 #   docker build --build-arg WITH_YOLO=1 -t rdd .
 # and put your weights at models/road_damage.pt.
 FROM python:3.11-slim-bookworm

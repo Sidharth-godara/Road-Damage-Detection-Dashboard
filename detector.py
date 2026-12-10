@@ -1,11 +1,15 @@
 """
 detector.py - road-damage detection on an uploaded image.
 
-Two engines, chosen automatically:
+Engines, chosen automatically (first one that is available):
 
 1. YOLO (real trained model) - used when the `ultralytics` package is
    installed AND a weights file exists at models/road_damage.pt
    (train one with scripts/train_yolo.py on the Kaggle dataset).
+
+1b. The same YOLO model as ONNX (models/road_damage.onnx, made by
+   scripts/export_onnx.py). Runs with the small `onnxruntime` package, no
+   PyTorch, so it fits on free 512 MB hosts. Same weights, same results.
 
 2. Classical computer-vision fallback - needs only NumPy and Pillow, so the
    upload feature works on any laptop with no training. It finds regions
@@ -18,6 +22,7 @@ Both engines return the same structure:
      "width": int, "height": int}
 """
 import os
+import threading
 from collections import deque
 
 import numpy as np
@@ -32,6 +37,7 @@ except Exception:
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.environ.get("RDD_MODEL_PATH", os.path.join(BASE_DIR, "models", "road_damage.pt"))
+ONNX_PATH = os.environ.get("RDD_ONNX_PATH", os.path.join(BASE_DIR, "models", "road_damage.onnx"))
 DETECTOR_MODE = os.environ.get("RDD_DETECTOR", "auto")  # auto | yolo | heuristic
 
 SEVERITY_COLORS = {"Low": (34, 160, 70), "Medium": (240, 150, 20), "High": (215, 40, 40)}
@@ -101,8 +107,13 @@ def _load_yolo():
     return _yolo_model
 
 
-def _detect_yolo(model, img, conf=0.25):
-    res = model.predict(source=np.asarray(img)[:, :, ::-1].copy(), conf=conf, verbose=False)[0]
+# Same thresholds for the .pt and ONNX engines (ultralytics' defaults change between versions)
+CONF, IOU, MAX_DET = 0.25, 0.5, 300
+
+
+def _detect_yolo(model, img, conf=CONF):
+    res = model.predict(source=np.asarray(img)[:, :, ::-1].copy(), conf=conf, iou=IOU, max_det=MAX_DET,
+                        verbose=False)[0]
     w, h = img.size
     out = []
     names = res.names
@@ -113,6 +124,131 @@ def _detect_yolo(model, img, conf=0.25):
         x0, y0, x1, y1 = box
         frac = (x1 - x0) * (y1 - y0) / float(w * h)
         out.append({"damage_type": dtype, "confidence": round(float(score), 3),
+                    "severity": severity_from_box(dtype, frac),
+                    "bbox": [int(x0), int(y0), int(x1), int(y1)]})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Engine 1b: the same YOLO model exported to ONNX (onnxruntime, no PyTorch)
+# --------------------------------------------------------------------------
+_onnx = None
+_onnx_error = None
+
+
+class _OnnxYolo:
+    """Runs a YOLOv8/YOLO11 ONNX export with the same pre/post-processing as ultralytics' predict()."""
+
+    def __init__(self, path):
+        import ast
+        import onnxruntime as ort
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2  # free hosts have a fraction of one CPU
+        self.session = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+        meta = self.session.get_modelmeta().custom_metadata_map
+        self.names = {int(k): v for k, v in ast.literal_eval(meta.get("names", "{}")).items()}
+        size = ast.literal_eval(meta.get("imgsz", "[640, 640]"))
+        self.imgsz = (size, size) if isinstance(size, int) else tuple(size)  # (h, w)
+        self.stride = int(meta.get("stride", 32))
+        self.end2end = meta.get("end2end", "False") == "True"
+        inp = self.session.get_inputs()[0]
+        self.input_name = inp.name
+        self.dynamic = not all(isinstance(d, int) for d in inp.shape[2:])
+        self.lock = threading.Lock()  # one photo at a time keeps memory low on small servers
+
+    def _letterbox(self, a):
+        h0, w0 = a.shape[:2]
+        th, tw = self.imgsz
+        r = min(th / h0, tw / w0)
+        nw, nh = int(round(w0 * r)), int(round(h0 * r))
+        dw, dh = tw - nw, th - nh
+        if self.dynamic:  # same "minimum rectangle" padding that predict() uses for .pt models
+            dw, dh = dw % self.stride, dh % self.stride
+        dw, dh = dw / 2, dh / 2
+        if (nw, nh) != (w0, h0):
+            try:
+                import cv2
+                a = cv2.resize(a, (nw, nh), interpolation=cv2.INTER_LINEAR)
+            except ImportError:
+                a = np.asarray(Image.fromarray(a).resize((nw, nh), Image.BILINEAR))
+        top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+        left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+        a = np.pad(a, ((top, bottom), (left, right), (0, 0)), constant_values=114)
+        return a, r, left, top
+
+    @staticmethod
+    def _nms(boxes, scores, iou):
+        order = scores.argsort()[::-1]
+        keep = []
+        while order.size:
+            i = order[0]
+            keep.append(i)
+            xx0 = np.maximum(boxes[i, 0], boxes[order[1:], 0])
+            yy0 = np.maximum(boxes[i, 1], boxes[order[1:], 1])
+            xx1 = np.minimum(boxes[i, 2], boxes[order[1:], 2])
+            yy1 = np.minimum(boxes[i, 3], boxes[order[1:], 3])
+            inter = np.clip(xx1 - xx0, 0, None) * np.clip(yy1 - yy0, 0, None)
+            area = lambda b: (b[..., 2] - b[..., 0]) * (b[..., 3] - b[..., 1])  # noqa: E731
+            ious = inter / (area(boxes[i]) + area(boxes[order[1:]]) - inter + 1e-9)
+            order = order[1:][ious <= iou]
+        return np.array(keep, dtype=int)
+
+    def predict(self, img, conf=CONF, iou=IOU, max_det=MAX_DET):
+        """Returns a list of (class name, score, [x0, y0, x1, y1]) in original image pixels."""
+        a = np.asarray(img, dtype=np.uint8)
+        h0, w0 = a.shape[:2]
+        lb, r, left, top = self._letterbox(a)
+        x = (lb.transpose(2, 0, 1)[None].astype(np.float32) / 255.0)
+        with self.lock:
+            out = self.session.run(None, {self.input_name: np.ascontiguousarray(x)})[0][0]
+        if self.end2end:  # (N, 6): x0, y0, x1, y1, score, class - NMS already done in the model
+            out = out[out[:, 4] > conf][:max_det]
+            boxes, scores, cls = out[:, :4].copy(), out[:, 4], out[:, 5].astype(int)
+        else:  # (4 + classes, N): cx, cy, w, h, class scores
+            out = out.T
+            cls_scores = out[:, 4:]
+            cls = cls_scores.argmax(1)
+            scores = cls_scores[np.arange(len(cls)), cls]
+            m = scores > conf
+            out, cls, scores = out[m], cls[m], scores[m]
+            boxes = np.empty((len(out), 4), dtype=np.float32)
+            boxes[:, 0] = out[:, 0] - out[:, 2] / 2
+            boxes[:, 1] = out[:, 1] - out[:, 3] / 2
+            boxes[:, 2] = out[:, 0] + out[:, 2] / 2
+            boxes[:, 3] = out[:, 1] + out[:, 3] / 2
+            if len(boxes):
+                order = scores.argsort()[::-1][:30000]
+                boxes, scores, cls = boxes[order], scores[order], cls[order]
+                keep = self._nms(boxes + cls[:, None] * 7680.0, scores, iou)[:max_det]
+                boxes, scores, cls = boxes[keep], scores[keep], cls[keep]
+        boxes[:, [0, 2]] = ((boxes[:, [0, 2]] - left) / r).clip(0, w0)
+        boxes[:, [1, 3]] = ((boxes[:, [1, 3]] - top) / r).clip(0, h0)
+        return [(self.names.get(int(c), str(c)), float(s), b.tolist()) for b, s, c in zip(boxes, scores, cls)]
+
+
+def _load_onnx():
+    global _onnx, _onnx_error
+    if _onnx is not None or _onnx_error is not None:
+        return _onnx
+    if not os.path.exists(ONNX_PATH):
+        _onnx_error = f"no ONNX model at {os.path.relpath(ONNX_PATH, BASE_DIR)}"
+        return None
+    try:
+        _onnx = _OnnxYolo(ONNX_PATH)
+    except Exception as exc:  # onnxruntime missing or bad file
+        _onnx_error = f"ONNX unavailable: {exc.__class__.__name__}: {exc}"
+    return _onnx
+
+
+def _detect_onnx(model, img, conf=CONF):
+    w, h = img.size
+    out = []
+    for name, score, (x0, y0, x1, y1) in model.predict(img, conf=conf):
+        dtype = normalize_label(name)
+        if not dtype:
+            continue
+        frac = (x1 - x0) * (y1 - y0) / float(w * h)
+        out.append({"damage_type": dtype, "confidence": round(score, 3),
                     "severity": severity_from_box(dtype, frac),
                     "bbox": [int(x0), int(y0), int(x1), int(y1)]})
     return out
@@ -281,9 +417,13 @@ def engine_info():
         if model is not None:
             return {"engine": "yolo", "label": f"YOLO model ({os.path.basename(MODEL_PATH)})",
                     "classes": list(model.names.values())}
+        onnx = _load_onnx()
+        if onnx is not None:
+            return {"engine": "onnx", "label": f"YOLO model ({os.path.basename(ONNX_PATH)}, ONNX runtime)",
+                    "classes": list(onnx.names.values())}
     return {"engine": "heuristic",
             "label": "Classical CV demo detector (rule-based, not trained)",
-            "reason": _yolo_error or "heuristic mode selected"}
+            "reason": "; ".join(e for e in (_yolo_error, _onnx_error) if e) or "heuristic mode selected"}
 
 
 def load_image(path_or_file):
@@ -297,6 +437,8 @@ def detect(img):
     info = engine_info()
     if info["engine"] == "yolo":
         dets = _detect_yolo(_load_yolo(), img)
+    elif info["engine"] == "onnx":
+        dets = _detect_onnx(_load_onnx(), img)
     else:
         dets = _detect_heuristic(img)
     return {"engine": info["engine"], "engine_label": info["label"], "detections": dets,

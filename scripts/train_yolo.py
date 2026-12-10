@@ -393,6 +393,7 @@ def _finish(args):
     for i, ap50 in zip(metrics.box.ap_class_index, metrics.box.ap50):
         print(f"  {metrics.names[int(i)]:20s} {ap50:.3f}")
     print("Restart `python app.py` - the dashboard header will show the YOLO detector.")
+    print("For the free Render plan, also run export_onnx.bat and push models/road_damage.onnx (README 1c).")
 
 
 if __name__ == "__main__":
