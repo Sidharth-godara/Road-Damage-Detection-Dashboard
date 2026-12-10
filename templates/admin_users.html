@@ -47,7 +47,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="action" value="add">
       <div><label for="u">Username</label><input id="u" name="username" required minlength="3" maxlength="30" autocapitalize="none"></div>
-      <div><label for="n">Full name</label><input id="n" name="full_name" maxlength="60"></div>
+      <div><label for="n">Full name</label><input id="n" name="full_name" maxlength="60" placeholder="e.g. Rahul Sharma"></div>
       <div><label for="p">Password (at least {{ min_len }} characters)</label><input id="p" name="password" type="password" required minlength="{{ min_len }}" autocomplete="new-password"></div>
       <div><label for="r">Role</label>
         <select id="r" name="role"><option value="official">Official</option><option value="citizen">Citizen</option></select></div>
