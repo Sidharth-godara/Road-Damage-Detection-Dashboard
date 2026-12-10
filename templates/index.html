@@ -13,7 +13,7 @@
   <div>
     <h1>Road Damage Detection &amp; Mapping Dashboard</h1>
     <p class="sub">AI-Powered Mobile Urban Intelligence Platform &middot; Bengaluru prototype
-      <span class="note" title="Dataset images have no GPS, so records use sample Bengaluru coordinates">&#9432; map locations are sample coordinates</span></p>
+      {% if sample_data %}<span class="note" title="Dataset images have no GPS, so records use sample Bengaluru coordinates">&#9432; map locations are sample coordinates</span>{% endif %}</p>
   </div>
   <div class="top-actions">
     <span id="engineBadge" class="badge" title="Detection engine used for uploaded photos">detector: …</span>

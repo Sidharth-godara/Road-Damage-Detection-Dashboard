@@ -44,7 +44,7 @@ plus 21 synthetic road images. To start again from fresh sample data, stop the a
 ```bash
 python -m pytest -q
 ```
-32 tests cover the report's test cases TC01–TC10 (Table 8.1), the added features and the security rules.
+35 tests cover the report's test cases TC01–TC10 (Table 8.1), the added features and the security rules.
 
 ---
 
@@ -118,8 +118,41 @@ This gives a public `https://...hf.space` address, so phones work anywhere with 
    `https://<your-username>-road-damage-dashboard.hf.space` (the address is printed). Add `/phone` for phone sensor mode.
 
 Good to know: free Spaces go to sleep after about 2 days without visitors (the first visit then takes ~1 minute),
-and new reports are lost when the Space restarts (the sample data comes back). Open it 10 minutes before a demo.
+and without a database (section 1d) new reports are lost when the Space restarts. Open it 10 minutes before a demo.
 To upload changes, run the .bat file again. The `Dockerfile` in this folder is what Hugging Face builds.
+
+## 1d. Keep data and photos permanently (PostgreSQL + cloud storage)
+
+On your own computer the app uses the SQLite file `road_damage.db` and the folder `static/uploads/`. Nothing to set up.
+
+Online, the server's disk is wiped on every restart, so set up a free **Supabase** project. It gives both a
+PostgreSQL database and photo storage:
+
+1. Sign up at <https://supabase.com> and click **New project**. Pick the region closest to your users (Mumbai = `ap-south-1`)
+   and save the database password somewhere safe.
+2. **Database:** click **Connect** at the top of the project. Copy the **Session pooler** connection string
+   (it starts with `postgresql://`) and put your database password in place of `[YOUR-PASSWORD]`.
+   Use the pooler string, because Hugging Face can't reach the "Direct connection" address.
+3. **Photos:** open **Storage**, then **New bucket**, name it `road-photos`, and keep it **private** (photos are
+   served only to logged-in users through the app).
+4. In **Storage, Settings (S3 Connection)**, copy the **Endpoint** and **Region**, then **New access key** and copy
+   the access key ID and the secret access key.
+5. Run `deploy_to_huggingface.bat` and answer **y** to "Connect a permanent database and photo storage", then paste the values.
+
+The app creates its tables by itself on the first start. When it starts online with an empty database it does
+**not** add the 140 fake sample records (set `RDD_SAMPLE_DATA=1` if you want them for a demo).
+
+| Setting | What it does |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string. Not set = SQLite file. |
+| `RDD_S3_BUCKET`, `RDD_S3_ENDPOINT`, `RDD_S3_REGION`, `RDD_S3_ACCESS_KEY`, `RDD_S3_SECRET_KEY` | Photo bucket (Supabase Storage, Cloudflare R2 or AWS S3). Not set = `static/uploads/`. |
+| `RDD_SAMPLE_DATA=1` or `0` | Force the fake sample records on or off (default: on locally, off online). |
+
+Other hosts work the same way: Neon or Render for PostgreSQL, Cloudflare R2 or AWS S3 for photos.
+When the app starts it prints which database and photo storage it is using.
+The extra packages are in `requirements-cloud.txt` (the Dockerfile installs them).
+Back-ups: Supabase's free plan has no automatic daily back-ups, so export the data regularly from the dashboard
+(**Export CSV**), or upgrade the plan when the project goes live for real.
 
 ## 2. What is in the dashboard
 
@@ -339,7 +372,8 @@ curl -X POST http://127.0.0.1:5000/api/detections -H "Content-Type: application/
 ```
 road-damage-dashboard/
 ├── app.py                    Flask backend + REST API
-├── database.py               SQLite schema, queries, duplicate merging, Bengaluru localities
+├── database.py               SQLite / PostgreSQL storage, queries, duplicate merging, Bengaluru localities
+├── storage.py                Photo storage: local folder or S3-compatible bucket (Supabase, R2, S3)
 ├── detector.py               YOLO + demo computer-vision detector, EXIF GPS reader, box drawing
 ├── priority.py               Maintenance priority score
 ├── sample_data.py            Synthetic sample images + 140 seed records
@@ -360,6 +394,7 @@ road-damage-dashboard/
 ├── tests/test_app.py         pytest test cases (TC01–TC10 and more)
 ├── requirements.txt          Core dependencies (small)
 ├── requirements-yolo.txt     Optional YOLO dependencies
+├── requirements-cloud.txt    Optional PostgreSQL + bucket dependencies (online)
 ├── run.bat / run.sh          One-click start
 ```
 
@@ -376,9 +411,8 @@ road-damage-dashboard/
 * Repair verification depends on the detector. With the demo detector, a photo taken from far away, a dark shadow,
   or a different angle can give a wrong result. A trained YOLO model makes verification much more reliable. For
   stricter checks you could require two clean photos, or a clean photo plus a supervisor's approval.
-* Login, rate limits and a sensor key are in place (section 1a), but data is still stored in SQLite and uploaded photos
-  in `static/uploads/`. On free hosts both are wiped when the app restarts, so a real deployment needs a managed
-  database (for example PostgreSQL) and cloud storage for photos, plus backups.
+* Login, rate limits and a sensor key are in place (section 1a), and data and photos can be kept permanently in
+  PostgreSQL and a cloud bucket (section 1d). Without those settings, a free host loses new data on restart.
 
 ## 11. Troubleshooting
 

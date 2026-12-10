@@ -68,6 +68,10 @@ def main():
     if ask.strip().lower().startswith("y"):
         set_secrets(api, repo_id)
 
+    ask = input("Connect a permanent database and photo storage (Supabase, see README 1d)? [y/N]: ")
+    if ask.strip().lower().startswith("y"):
+        set_storage_secrets(api, repo_id)
+
     print("Uploading files (the model can take a minute) ...")
     api.upload_folder(folder_path=ROOT, repo_id=repo_id, repo_type="space", ignore_patterns=IGNORE,
                       commit_message="Deploy road damage dashboard")
@@ -102,6 +106,23 @@ def set_secrets(api, repo_id):
     print(f"Saved. Official login: {username} (at /admin/login).")
     print(f"Bus sensor key (give it only to the bus devices / bus_simulator --api-key):  {sensor_key}")
     print("Everyone is logged out once, because the login key changed.")
+
+
+def set_storage_secrets(api, repo_id):
+    print("Paste each value from Supabase (press Enter to skip one and keep its old value).")
+    fields = [("DATABASE_URL", "Database connection string (Session pooler, starts with postgresql://)", True),
+              ("RDD_S3_BUCKET", "Storage bucket name [road-photos]", False),
+              ("RDD_S3_ENDPOINT", "Storage S3 endpoint (https://....supabase.co/storage/v1/s3)", False),
+              ("RDD_S3_REGION", "Storage region (for example ap-south-1)", False),
+              ("RDD_S3_ACCESS_KEY", "S3 access key ID", True),
+              ("RDD_S3_SECRET_KEY", "S3 secret access key", True)]
+    for key, prompt, hidden in fields:
+        value = (getpass.getpass(prompt + " (hidden): ") if hidden else input(prompt + ": ")).strip()
+        if key == "RDD_S3_BUCKET" and not value:
+            value = "road-photos"
+        if value:
+            api.add_space_secret(repo_id, key, value)
+    print("Saved. Records and photos now survive restarts.")
 
 
 if __name__ == "__main__":

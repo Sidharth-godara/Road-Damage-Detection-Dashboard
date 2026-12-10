@@ -25,13 +25,14 @@ import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request, send_from_directory
 
 import auth
 import database as db
 import detector
+import storage
 from priority import add_priority
-from sample_data import ensure_sample_data
+from sample_data import ensure_sample_data, sample_data_enabled
 
 try:
     from flask_cors import CORS
@@ -67,6 +68,8 @@ def protect_api():
     """Every /api route needs a login. Bus sensors may POST /api/detections with the X-API-Key header.
     On your own computer with no RDD_SENSOR_KEY set, that POST stays open so the bus simulator works."""
     path = request.path
+    if path.startswith(("/static/uploads/", "/media/")) and auth.current_user() is None:
+        return _bad("log in first", 401)  # citizens' photos are only for logged-in users
     if not path.startswith("/api/") or path in OPEN_API:
         return None
     logged_in = auth.current_user() is not None
@@ -85,7 +88,23 @@ def protect_api():
 
 @app.context_processor
 def template_flags():
-    return {"demo_users": auth.demo_users_enabled()}
+    return {"demo_users": auth.demo_users_enabled(), "sample_data": sample_data_enabled()}
+
+
+MEDIA_PREFIXES = ("uploads/", "images/")
+
+
+@app.route("/media/<path:rel>")
+def media(rel):
+    """A road photo: from the cloud bucket when one is set, otherwise from static/. Login needed."""
+    if not rel.startswith(MEDIA_PREFIXES) or ".." in rel:
+        abort(404)
+    if rel.startswith("uploads/"):
+        found = storage.load(rel)
+        if found:
+            data, ctype = found
+            return Response(data, mimetype=ctype, headers={"Cache-Control": "private, max-age=86400"})
+    return send_from_directory(os.path.join(BASE_DIR, "static"), rel, max_age=86400)
 
 
 def _filters():
@@ -312,7 +331,12 @@ def detect_upload():
                                   "area": h["area"], "distance_m": h["distance_m"]})
     result["auto_repaired"] = auto_repaired
     result["verify_radius_m"] = db.VERIFY_RADIUS_M
-    return jsonify({**result, "annotated_image": "/static/" + ann_rel,
+    try:
+        storage.save(f"uploads/{stem}{ext}")
+        storage.save(ann_rel)
+    except Exception as exc:  # keep the record; the photo stays on this server's disk for now
+        app.logger.error("photo upload to %s failed: %s", storage.label(), exc)
+    return jsonify({**result, "annotated_image": "/media/" + ann_rel,
                     "location": gps, "location_source": location_source if gps else None,
                     "saved": saved})
 
@@ -409,6 +433,7 @@ if __name__ == "__main__":
     info = detector.engine_info()
     print(f"\n  Detector: {info['label']}" + (f"  ({info['reason']})" if info.get("reason") else ""))
     print(f"  Python:   {sys.executable}")
+    print(f"  Database: {db.backend_label()}    Photos: {storage.label()}")
     print(f"  Road Damage Dashboard running at  {scheme}://127.0.0.1:{port}")
     if ssl:
         print(f"  On your phone (same Wi-Fi) open  {scheme}://{_lan_ip()}:{port}/phone")

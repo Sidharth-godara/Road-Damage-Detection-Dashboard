@@ -1,18 +1,28 @@
 """
-database.py - SQLite storage for road-damage events.
+database.py - storage for road-damage events: SQLite on your own computer, PostgreSQL online.
+
+Set DATABASE_URL (for example the Postgres address from Supabase or Neon) to use PostgreSQL.
+Without it, everything goes into the SQLite file road_damage.db as before. The rest of the
+code always writes SQLite-style SQL ("?" placeholders); the small wrapper below converts it.
 
 Table `road_events` follows Table 6.1 of the project report (event id, image
 name, latitude, longitude, damage type, severity, confidence, timestamp,
 image path, data source) plus a few extra columns used by the added features
 (area, repair status, repeat-report count, bus id, annotated image).
 """
+import atexit
 import math
 import os
+import re
 import sqlite3
+import threading
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("RDD_DB_PATH", os.path.join(BASE_DIR, "road_damage.db"))
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+IS_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+GREATEST = "GREATEST" if IS_PG else "MAX"  # largest of two values in an UPDATE
 
 DAMAGE_TYPES = [
     "Pothole",
@@ -83,9 +93,71 @@ BENGALURU_AREAS = {
 
 
 def get_conn():
+    """Use as `with get_conn() as conn:` - commits at the end of the block."""
+    if IS_PG:
+        return _PgConn()
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def backend_label():
+    return "PostgreSQL" if IS_PG else f"SQLite ({os.path.basename(DB_PATH)})"
+
+
+# ---------------- PostgreSQL wrapper (only used when DATABASE_URL is set) ----------------
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool():
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+            # prepare_threshold=None: works through Supabase / PgBouncer "transaction" poolers too
+            _pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=5, open=True,
+                                   kwargs={"row_factory": dict_row, "prepare_threshold": None})
+            atexit.register(_pool.close)
+        return _pool
+
+
+def _pg_sql(sql):
+    """SQLite-style SQL -> PostgreSQL: ? placeholders become %s, LIKE becomes case-insensitive ILIKE."""
+    return sql.replace("?", "%s").replace(" LIKE ", " ILIKE ")
+
+
+def _pg_schema(sql):
+    sql = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    return re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql)
+
+
+class _PgConn:
+    """Behaves like a sqlite3 connection for what this project uses: execute, executescript, with-block."""
+
+    def __enter__(self):
+        self._cm = _get_pool().connection()
+        self._conn = self._cm.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._cm.__exit__(*exc)  # commits, or rolls back on an error
+
+    def execute(self, sql, args=()):
+        cur = self._conn.cursor()
+        cur.execute(_pg_sql(sql), list(args) if args else None)
+        return cur
+
+    def executescript(self, sql):
+        self._conn.execute(_pg_schema(sql))
+
+
+def _insert(conn, sql, args):
+    """Run an INSERT and return the new row's id."""
+    if IS_PG:
+        return conn.execute(sql + " RETURNING id", args).fetchone()["id"]
+    return conn.execute(sql, args).lastrowid
 
 
 # Columns added after the first version; added automatically to an older database.
@@ -99,10 +171,14 @@ VERIFY_RADIUS_M = 25
 def init_db():
     with get_conn() as conn:
         conn.executescript(SCHEMA)
-        have = {r["name"] for r in conn.execute("PRAGMA table_info(road_events)")}
-        for col, typ in NEW_COLUMNS.items():
-            if col not in have:
-                conn.execute(f"ALTER TABLE road_events ADD COLUMN {col} {typ}")
+        if IS_PG:
+            for col, typ in NEW_COLUMNS.items():
+                conn.execute(f"ALTER TABLE road_events ADD COLUMN IF NOT EXISTS {col} {typ}")
+        else:
+            have = {r["name"] for r in conn.execute("PRAGMA table_info(road_events)")}
+            for col, typ in NEW_COLUMNS.items():
+                if col not in have:
+                    conn.execute(f"ALTER TABLE road_events ADD COLUMN {col} {typ}")
         conn.execute("UPDATE road_events SET last_reported = timestamp WHERE last_reported IS NULL")
 
 
@@ -183,7 +259,7 @@ def fix_far_areas():
 
 def all_areas():
     with get_conn() as conn:
-        used = {r[0] for r in conn.execute("SELECT DISTINCT area FROM road_events WHERE area IS NOT NULL")}
+        used = {r["area"] for r in conn.execute("SELECT DISTINCT area FROM road_events WHERE area IS NOT NULL")}
     return sorted(set(BENGALURU_AREAS) | used)
 
 
@@ -255,7 +331,7 @@ def insert_event(rec, merge_duplicates=True):
             with get_conn() as conn:
                 conn.execute(
                     "UPDATE road_events SET report_count = report_count + 1, severity = ?, "
-                    "confidence = MAX(confidence, ?), updated_at = ?, last_reported = ?, "
+                    f"confidence = {GREATEST}(confidence, ?), updated_at = ?, last_reported = ?, "
                     "bus_id = COALESCE(?, bus_id), notes = COALESCE(?, notes), "
                     "image_path = COALESCE(image_path, ?), annotated_path = COALESCE(annotated_path, ?) "
                     "WHERE id = ?",
@@ -277,10 +353,8 @@ def insert_event(rec, merge_duplicates=True):
     if not rec.get("area"):
         rec["area"] = nearest_area(rec["latitude"], rec["longitude"])
     with get_conn() as conn:
-        cur = conn.execute(
-            f"INSERT INTO road_events ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
-            [rec.get(c) for c in cols])
-        new_id = cur.lastrowid
+        new_id = _insert(conn, f"INSERT INTO road_events ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                         [rec.get(c) for c in cols])
     return get_event(new_id), False
 
 
@@ -336,4 +410,4 @@ def repair_history(limit=200):
 
 def count_events():
     with get_conn() as conn:
-        return conn.execute("SELECT COUNT(*) FROM road_events").fetchone()[0]
+        return conn.execute("SELECT COUNT(*) AS n FROM road_events").fetchone()["n"]

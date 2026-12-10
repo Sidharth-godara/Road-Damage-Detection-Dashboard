@@ -229,10 +229,18 @@ def seed_database(n=140, seed=42):
                               "Field inspection (sample data)", ev_id))
 
 
+def sample_data_enabled():
+    """Fake demo records: on by default on your own computer, off online. Override with RDD_SAMPLE_DATA=1 or 0."""
+    v = os.environ.get("RDD_SAMPLE_DATA")
+    if v is not None:
+        return v.strip() not in ("0", "false", "no", "")
+    return not (os.environ.get("SPACE_ID") or os.environ.get("RDD_ONLINE"))
+
+
 def ensure_sample_data():
-    """Create the DB and seed it on first run."""
+    """Create the DB and seed it on first run (only when sample data is switched on)."""
     db.init_db()
-    if db.count_events() == 0:
+    if db.count_events() == 0 and sample_data_enabled():
         seed_database()
         return True
     generate_images()

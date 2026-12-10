@@ -17,6 +17,8 @@ import pytest  # noqa: E402
 
 import app as app_module  # noqa: E402
 import auth  # noqa: E402
+import sample_data  # noqa: E402
+import storage  # noqa: E402
 import database as db  # noqa: E402
 from sample_data import make_synthetic_image  # noqa: E402
 
@@ -137,7 +139,9 @@ def test_upload_detects_pothole(client):
                                          "longitude": "77.60"}, content_type="multipart/form-data")
     assert r.status_code == 200, r.json
     assert any(d["damage_type"] == "Pothole" for d in r.json["detections"])
-    assert r.json["saved"] and os.path.exists(os.path.join(ROOT, r.json["annotated_image"].lstrip("/")))
+    assert r.json["saved"]
+    img = client.get(r.json["annotated_image"])  # served at /media/... to logged-in users
+    assert img.status_code == 200 and img.mimetype == "image/jpeg"
 
 
 def test_upload_requires_location(client):
@@ -353,3 +357,60 @@ def test_uploads_are_rate_limited(client):
         assert client.post("/api/detections", json=SENSOR_BODY).status_code == 429
     finally:
         auth.reset_limits()
+
+
+# ---------------- permanent storage ----------------
+def _upload_photo(c, seed=7, lat="12.9611"):
+    img, _ = make_synthetic_image("Pothole", seed=seed)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG")
+    buf.seek(0)
+    return c.post("/api/detect", data={"image": (buf, "p.jpg"), "latitude": lat, "longitude": "77.5222"},
+                  content_type="multipart/form-data")
+
+
+def test_photos_need_login(client, anon):
+    r = _upload_photo(client, seed=31)
+    path = r.json["annotated_image"]
+    assert client.get(path).status_code == 200
+    assert anon.get(path).status_code == 401
+    assert anon.get(path.replace("/media/", "/static/")).status_code == 401
+    assert client.get("/media/../app.py").status_code == 404
+    assert client.get("/media/templates/index.html").status_code == 404
+
+
+class FakeS3:
+    """Stands in for boto3 so the bucket code can be tested offline."""
+    def __init__(self):
+        self.objects = {}
+
+    def upload_file(self, local, bucket, key, ExtraArgs=None):
+        with open(local, "rb") as f:
+            self.objects[(bucket, key)] = (f.read(), ExtraArgs["ContentType"])
+
+    def get_object(self, Bucket, Key):
+        data, ctype = self.objects[(Bucket, Key)]
+        return {"Body": io.BytesIO(data), "ContentType": ctype}
+
+
+def test_photos_go_to_bucket(client, monkeypatch):
+    fake = FakeS3()
+    monkeypatch.setattr(storage, "BUCKET", "road-photos")
+    monkeypatch.setattr(storage, "_client", fake)
+    r = _upload_photo(client, seed=32, lat="12.9811")  # a new spot, so it is not merged
+    assert r.status_code == 200 and r.json["saved"]
+    rel = r.json["annotated_image"][len("/media/"):]
+    assert ("road-photos", rel) in fake.objects
+    assert not os.path.exists(os.path.join(ROOT, "static", rel))  # local copy removed
+    ev = client.get(f"/api/detections/{r.json['saved'][0]['id']}").json
+    assert ("road-photos", ev["image_path"]) in fake.objects
+    img = client.get(r.json["annotated_image"])
+    assert img.status_code == 200 and img.data == fake.objects[("road-photos", rel)][0]
+
+
+def test_sample_data_off_online(monkeypatch):
+    monkeypatch.delenv("RDD_SAMPLE_DATA", raising=False)
+    monkeypatch.setenv("RDD_ONLINE", "1")
+    assert not sample_data.sample_data_enabled()
+    monkeypatch.setenv("RDD_SAMPLE_DATA", "1")
+    assert sample_data.sample_data_enabled()

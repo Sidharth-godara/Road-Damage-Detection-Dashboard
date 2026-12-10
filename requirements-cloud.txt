@@ -1,0 +1,5 @@
+# Only needed online, for the permanent database and photo storage (see README section 1d).
+# The app runs without them on your own computer (SQLite + local folder).
+psycopg[binary]>=3.1
+psycopg-pool>=3.2
+boto3>=1.28

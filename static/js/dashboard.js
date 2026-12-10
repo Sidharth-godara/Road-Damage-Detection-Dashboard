@@ -52,7 +52,7 @@ function markerStyle(e) {
 
 function popupHtml(e) {
   const img = e.image_path
-    ? `<a href="/static/${esc(e.annotated_path || e.image_path)}" target="_blank" rel="noopener"><img src="/static/${esc(e.image_path)}" alt="road image"></a>`
+    ? `<a href="/media/${esc(e.annotated_path || e.image_path)}" target="_blank" rel="noopener"><img src="/media/${esc(e.image_path)}" alt="road image"></a>`
     : `<div class="noimg">No image available</div>`;
   const typeOpts = state.meta.damage_types.map((t) => `<option ${t === e.damage_type ? "selected" : ""}>${t}</option>`).join("");
   const statusOpts = state.meta.statuses.filter((s) => s !== "Repaired").map((s) => `<option ${s === e.status ? "selected" : ""}>${s}</option>`).join("");
@@ -241,7 +241,7 @@ document.querySelector("#recTable tbody").addEventListener("click", (ev) => {
 });
 
 function drawRepairs(list) {
-  const thumb = (p) => p ? `<a href="/static/${esc(p)}" target="_blank" rel="noopener"><img src="/static/${esc(p)}" alt=""></a>` : "-";
+  const thumb = (p) => p ? `<a href="/media/${esc(p)}" target="_blank" rel="noopener"><img src="/media/${esc(p)}" alt=""></a>` : "-";
   document.querySelector("#repTable tbody").innerHTML = list.length ? list.map((e) => `
     <tr><td>${e.id}</td><td>${esc(e.damage_type)}</td><td>${esc(e.area)}</td><td>${esc(e.timestamp)}</td>
     <td>${esc(e.repaired_at || e.updated_at || "-")}</td><td>${esc(e.repair_method || "-")}</td>
