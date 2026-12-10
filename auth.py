@@ -25,7 +25,7 @@ import time
 from collections import defaultdict, deque
 from functools import wraps
 
-from flask import (Blueprint, jsonify, redirect, render_template, request, session, url_for)
+from flask import (Blueprint, g, jsonify, redirect, render_template, request, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import database as db
@@ -144,19 +144,31 @@ def create_user(username, password, full_name, role="citizen"):
 
 
 def current_user():
+    """The logged-in user, checked against the database once per request, so a removed account
+    or a changed role takes effect immediately (not only after the login cookie expires)."""
     if "username" not in session:
         return None
-    return {"username": session["username"], "role": session.get("role"), "name": session.get("name")}
+    if "rdd_user" not in g:
+        row = get_user(session["username"])
+        if not row:
+            session.clear()
+            g.rdd_user = None
+        else:
+            session["role"] = row["role"]
+            g.rdd_user = {"username": row["username"], "role": row["role"],
+                          "name": row["full_name"] or row["username"]}
+    return g.rdd_user
 
 
 def is_official():
-    return session.get("role") == "official"
+    u = current_user()
+    return bool(u) and u["role"] == "official"
 
 
 def login_required(view):
     @wraps(view)
     def wrapper(*a, **kw):
-        if "username" not in session:
+        if current_user() is None:
             return redirect(url_for("auth.login", next=request.path))
         return view(*a, **kw)
     return wrapper
@@ -281,6 +293,90 @@ def register():
             session.update(username=username, role="citizen", name=full_name or username)
             return redirect("/")
     return render_template("login.html", role="register", error=error, next="")
+
+
+# ---------------- Manage officials (officials only) ----------------
+def list_users():
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT username, full_name, role, created_at FROM users "
+                            "ORDER BY CASE WHEN role = 'official' THEN 0 ELSE 1 END, username").fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_user(username):
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM users WHERE username = ?", (username,))
+
+
+def _csrf_token():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(24)
+    return session["csrf"]
+
+
+def _csrf_ok():
+    sent = request.form.get("csrf", "")
+    return bool(sent) and hmac.compare_digest(sent, session.get("csrf", ""))
+
+
+def _valid_username(u):
+    return 3 <= len(u) <= 30 and u.replace("_", "").replace(".", "").isalnum()
+
+
+def _users_page(error=None, notice=None, status=200):
+    return render_template("admin_users.html", users=list_users(), me=current_user(), error=error, notice=notice,
+                           csrf=_csrf_token(), env_admin=os.environ.get("RDD_ADMIN_USERNAME", "").strip().lower(),
+                           min_len=MIN_ADMIN_PASSWORD), status
+
+
+@bp.route("/admin/users", methods=["GET", "POST"])
+def manage_users():
+    """Officials add officials, reset passwords and remove accounts."""
+    if current_user() is None:
+        return redirect(url_for("auth.admin_login", next=request.path))
+    if not is_official():
+        return render_template("login.html", role="official", next=request.path,
+                               error="Only a municipal official can manage accounts. Log in as an official."), 403
+    if request.method == "GET":
+        return _users_page()
+    if not _csrf_ok():
+        return _users_page(error="The form expired. Please try again.", status=400)
+
+    action = request.form.get("action")
+    username = request.form.get("username", "").strip().lower()
+    password = request.form.get("password", "")
+    me = session["username"]
+    if action == "add":
+        full_name = request.form.get("full_name", "").strip()[:60]
+        role = request.form.get("role", "official")
+        if role not in ROLES:
+            return _users_page(error="Unknown role.", status=400)
+        if not _valid_username(username):
+            return _users_page(error="Username: 3-30 letters or numbers (. and _ allowed).", status=400)
+        if get_user(username):
+            return _users_page(error=f"The username '{username}' is already taken.", status=400)
+        if len(password) < MIN_ADMIN_PASSWORD:
+            return _users_page(error=f"Password must be at least {MIN_ADMIN_PASSWORD} characters.", status=400)
+        set_user(username, password, full_name or username, role)
+        return _users_page(notice=f"Created {role} account '{username}'. Give them the password privately.")
+
+    user = get_user(username)
+    if not user:
+        return _users_page(error="That account does not exist.", status=404)
+    if action == "reset":
+        if len(password) < MIN_ADMIN_PASSWORD:
+            return _users_page(error=f"New password must be at least {MIN_ADMIN_PASSWORD} characters.", status=400)
+        set_user(username, password, user["full_name"] or username, user["role"])
+        return _users_page(notice=f"Password changed for '{username}'.")
+    if action == "delete":
+        if username == me:
+            return _users_page(error="You can't remove your own account while logged in.", status=400)
+        officials = [u for u in list_users() if u["role"] == "official"]
+        if user["role"] == "official" and len(officials) <= 1:
+            return _users_page(error="You can't remove the last official.", status=400)
+        delete_user(username)
+        return _users_page(notice=f"Removed '{username}'.")
+    return _users_page(error="Unknown action.", status=400)
 
 
 @bp.route("/logout")

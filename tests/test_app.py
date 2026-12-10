@@ -428,3 +428,50 @@ def test_detector_falls_back_without_models():
     import detector
     info = detector.engine_info()
     assert info["engine"] in ("heuristic", "yolo", "onnx")
+
+
+# ---------------- Manage officials page ----------------
+def _csrf(c):
+    with c.session_transaction() as s:
+        return s.get("csrf")
+
+
+def test_manage_officials_only_for_officials(anon):
+    assert anon.get("/admin/users").status_code == 302  # not logged in -> official login
+    anon.post("/login", data={"username": "citizen", "password": "citizen123"})
+    assert anon.get("/admin/users").status_code == 403
+
+
+def test_add_reset_remove_official(client):
+    r = client.get("/admin/users")
+    assert r.status_code == 200 and b"Manage officials" in r.data
+    token = _csrf(client)
+    # without the form token nothing happens
+    r = client.post("/admin/users", data={"action": "add", "username": "eng12", "password": "strong-pass-1"})
+    assert r.status_code == 400 and auth.get_user("eng12") is None
+    r = client.post("/admin/users", data={"csrf": token, "action": "add", "username": "eng12",
+                                          "full_name": "Ward 12 Engineer", "password": "short", "role": "official"})
+    assert r.status_code == 400 and auth.get_user("eng12") is None
+    r = client.post("/admin/users", data={"csrf": token, "action": "add", "username": "eng12",
+                                          "full_name": "Ward 12 Engineer", "password": "strong-pass-1", "role": "official"})
+    assert r.status_code == 200 and auth.get_user("eng12")["role"] == "official"
+
+    other = app_module.app.test_client()
+    assert other.post("/admin/login", data={"username": "eng12", "password": "strong-pass-1"}).status_code == 302
+    assert other.get("/api/me").json["user"]["role"] == "official"
+
+    client.post("/admin/users", data={"csrf": token, "action": "reset", "username": "eng12", "password": "new-strong-pass"})
+    fresh = app_module.app.test_client()
+    assert fresh.post("/admin/login", data={"username": "eng12", "password": "new-strong-pass"}).status_code == 302
+
+    r = client.post("/admin/users", data={"csrf": token, "action": "delete", "username": "eng12"})
+    assert r.status_code == 200 and auth.get_user("eng12") is None
+    # the removed official is logged out at once
+    assert other.get("/api/me").json["user"] is None
+    assert other.get("/api/detections").status_code == 401
+
+
+def test_cannot_remove_self_or_last_official(client):
+    token = (client.get("/admin/users"), _csrf(client))[1]
+    r = client.post("/admin/users", data={"csrf": token, "action": "delete", "username": "admin"})
+    assert r.status_code == 400 and auth.get_user("admin") is not None
