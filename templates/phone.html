@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Phone Sensor Mode - Road Damage</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><circle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%236b3fd4%22/></svg>">
+  <style>
+    :root { --bg:#0f1b2d; --card:#17263d; --text:#eef2f7; --muted:#9aa8bb; --accent:#6b3fd4;
+            --low:#0aac23; --medium:#fbb315; --high:#dc3c3d; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:14px 16px; background:#14325c; }
+    header h1 { font-size:18px; margin:0; }
+    header p { margin:2px 0 0; font-size:13px; opacity:.85; }
+    header a { color:#cfe0ff; }
+    main { padding:12px; max-width:560px; margin:0 auto; }
+    .card { background:var(--card); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+    .warn { background:#5a1d1d; border:1px solid var(--high); }
+    .warn code { background:rgba(255,255,255,.12); padding:1px 5px; border-radius:4px; }
+    button { width:100%; padding:16px; font-size:18px; font-weight:600; border:0; border-radius:10px; color:#fff;
+             background:var(--accent); cursor:pointer; }
+    button.stop { background:var(--high); }
+    button.small { padding:10px; font-size:14px; font-weight:500; background:#2c4466; margin-top:8px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .stat .lbl { color:var(--muted); font-size:12px; }
+    .stat .val { font-size:22px; font-weight:600; }
+    .row { display:flex; justify-content:space-between; gap:8px; align-items:center; margin:6px 0; }
+    .row label { color:var(--muted); font-size:13px; }
+    input[type=text] { width:55%; padding:6px 8px; border-radius:6px; border:1px solid #3a5072; background:#0f1b2d; color:var(--text); }
+    input[type=range] { width:55%; }
+    canvas { width:100%; height:120px; background:#0b1422; border-radius:8px; display:block; }
+    #status { font-weight:600; }
+    .ok { color:var(--low); } .bad { color:var(--high); } .mid { color:var(--medium); }
+    ul { list-style:none; padding:0; margin:0; max-height:220px; overflow:auto; }
+    li { padding:6px 0; border-bottom:1px solid #263a57; font-size:13px; }
+    .sev { padding:1px 8px; border-radius:10px; font-size:12px; color:#000; font-weight:600; }
+    .sev.Low { background:var(--low); } .sev.Medium { background:var(--medium); } .sev.High { background:var(--high); color:#fff; }
+    small { color:var(--muted); }
+  </style>
+</head>
+<body>
+<header>
+  <h1>&#128241; Phone Sensor Mode</h1>
+  <p>Your phone's accelerometer + GPS report road jolts to the dashboard live. <a href="/">Open dashboard</a>{% if user %} · {{ user.name }} · <a href="/logout">Log out</a>{% endif %}</p>
+</header>
+<main>
+  <div id="secureWarn" class="card warn" hidden>
+    <b>This page must be opened with https://</b><br>
+    Phones only share motion and GPS with secure pages. On the laptop start the app with
+    <code>run_phone.bat</code> (or <code>python app.py --https</code>) and open
+    <code>https://&lt;laptop-IP&gt;:5000/phone</code> on the phone.
+  </div>
+
+  <div class="card">
+    <button id="btnStart">&#9654; Start sensing</button>
+    <div class="row" style="margin-top:10px"><span>Status</span><span id="status">Not started</span></div>
+  </div>
+
+  <div class="card grid">
+    <div class="stat"><div class="lbl">Jolt now (m/s&sup2;)</div><div class="val" id="vJolt">-</div></div>
+    <div class="stat"><div class="lbl">Hazards sent</div><div class="val" id="vSent">0</div></div>
+    <div class="stat"><div class="lbl">GPS accuracy</div><div class="val" id="vAcc">-</div></div>
+    <div class="stat"><div class="lbl">Speed</div><div class="val" id="vSpeed">-</div></div>
+    <div class="stat" style="grid-column:1/3"><div class="lbl">Location</div><div id="vPos">waiting for GPS…</div></div>
+  </div>
+
+  <div class="card">
+    <div class="row"><span>Live accelerometer</span><small>red line = threshold</small></div>
+    <canvas id="chart" width="520" height="120"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="row"><label for="inName">Vehicle / phone name</label><input id="inName" type="text" value="Phone-1"></div>
+    <div class="row"><label for="inThr">Jolt threshold: <b id="thrVal">4.0</b> m/s&sup2;</label>
+      <input id="inThr" type="range" min="1.5" max="10" step="0.5" value="4"></div>
+    <div class="row"><label for="inMove">Only report while moving (&gt; 5 km/h)</label><input id="inMove" type="checkbox"></div>
+    <small>Tip: for a desk demo, leave "only while moving" off and give the phone a sharp tap or shake.
+      In a vehicle, tick it so stops and phone handling are ignored.</small>
+    <button class="small" id="btnTest">Send one test hazard now</button>
+  </div>
+
+  <div class="card">
+    <div class="row"><b>Reports from this phone</b></div>
+    <ul id="log"><li><small>Nothing sent yet.</small></li></ul>
+  </div>
+</main>
+<script src="{{ url_for('static', filename='js/phone.js') }}"></script>
+</body>
+</html>
