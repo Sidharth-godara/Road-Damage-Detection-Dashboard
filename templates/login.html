@@ -47,6 +47,8 @@
   {% if role == 'register' %}
     <label for="full_name">Full name</label>
     <input id="full_name" name="full_name" autocomplete="name">
+    <label for="email">E-mail <span style="font-weight:normal">(to reset your password if you forget it)</span></label>
+    <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com">
   {% endif %}
   <label for="username">Username</label>
   <input id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus>
@@ -61,6 +63,7 @@
     {% elif role == 'register' %}
       Already have an account? <a href="/login">Log in</a>
     {% else %}
+      <a href="/forgot">Forgot password?</a><br>
       New here? <a href="/register">Create an account</a> &middot; <a href="/admin/login">Official login</a>
     {% endif %}
   </div>

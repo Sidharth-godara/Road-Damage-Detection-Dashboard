@@ -58,13 +58,15 @@
 
   <section class="card">
     <h2>Accounts ({{ users|length }})</h2>
+    <p class="hint" style="margin:0 0 10px">A citizen who forgot the password and has no e-mail on the account: type a new password next to their name, click <b>Set</b>, and tell them the new password.</p>
     <table>
-      <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Created</th><th>Change password</th><th></th></tr></thead>
+      <thead><tr><th>Username</th><th>Name</th><th>E-mail</th><th>Role</th><th>Created</th><th>Change password</th><th></th></tr></thead>
       <tbody>
       {% for u in users %}
         <tr>
           <td><b>{{ u.username }}</b>{% if u.username == me.username %} (you){% endif %}</td>
           <td>{{ u.full_name or '' }}</td>
+          <td>{{ u.email or '-' }}</td>
           <td><span class="role {{ u.role }}">{{ u.role }}</span></td>
           <td>{{ (u.created_at or '')[:10] }}</td>
           <td>

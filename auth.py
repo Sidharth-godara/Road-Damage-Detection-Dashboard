@@ -16,19 +16,23 @@ Every page and every /api route needs a login (see app.py). The only exception i
 POST /api/detections, which bus sensors can call with the X-API-Key header (RDD_SENSOR_KEY).
 Changing a record (PATCH) needs an official. Failed logins, sign-ups and uploads are rate limited.
 """
+import hashlib
 import hmac
 import os
+import re
 import secrets
 import sys
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import (Blueprint, g, jsonify, redirect, render_template, request, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import database as db
+import mailer
 
 bp = Blueprint("auth", __name__)
 
@@ -88,9 +92,26 @@ def secret_key():
 MIN_ADMIN_PASSWORD = 10
 
 
+# Columns added later (password reset by e-mail); added automatically to an older database.
+USER_COLUMNS = {"email": "TEXT", "reset_hash": "TEXT", "reset_expires": "TEXT"}
+RESET_MINUTES = 30
+
+
+def _migrate_users(conn):
+    if db.IS_PG:
+        for col, typ in USER_COLUMNS.items():
+            conn.execute(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col} {typ}")
+    else:
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+        for col, typ in USER_COLUMNS.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
+
+
 def init_users():
     with db.get_conn() as conn:
         conn.executescript(SCHEMA)
+        _migrate_users(conn)
         for username, pw, role, name in DEMO_USERS:
             row = conn.execute("SELECT password_hash FROM users WHERE username=?", (username,)).fetchone()
             if demo_users_enabled():
@@ -137,10 +158,26 @@ def get_user(username):
     return dict(r) if r else None
 
 
-def create_user(username, password, full_name, role="citizen"):
+def create_user(username, password, full_name, role="citizen", email=None):
     with db.get_conn() as conn:
-        conn.execute("INSERT INTO users (username, password_hash, role, full_name, created_at) VALUES (?,?,?,?,?)",
-                     (username, generate_password_hash(password), role, full_name, db.now_str()))
+        conn.execute("INSERT INTO users (username, password_hash, role, full_name, created_at, email) "
+                     "VALUES (?,?,?,?,?,?)",
+                     (username, generate_password_hash(password), role, full_name, db.now_str(), email or None))
+
+
+def valid_email(e):
+    return bool(re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}", e or "")) and len(e) <= 120
+
+
+def set_email(username, email):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE users SET email = ? WHERE username = ?", (email or None, username))
+
+
+def set_password(username, password):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE users SET password_hash = ?, reset_hash = NULL, reset_expires = NULL WHERE username = ?",
+                     (generate_password_hash(password), username))
 
 
 def current_user():
@@ -199,6 +236,7 @@ def sensor_key_ok():
 LIMITS = {                      # bucket: (max requests, per seconds)
     "login_fail": (10, 300),    # 10 wrong passwords per 5 minutes
     "register": (5, 3600),      # 5 sign-ups per hour
+    "forgot": (5, 3600),        # 5 password-reset e-mails per hour
     "upload": (30, 600),        # 30 photo uploads / sensor reports per 10 minutes
 }
 _hits = defaultdict(deque)
@@ -290,6 +328,7 @@ def register():
         username = request.form.get("username", "").strip().lower()
         password = request.form.get("password", "")
         full_name = request.form.get("full_name", "").strip()[:60]
+        email = request.form.get("email", "").strip().lower()
         if is_limited("register"):
             return render_template("login.html", role="register",
                                    error="Too many sign-ups from this network. Try again later.", next=""), 429
@@ -297,10 +336,12 @@ def register():
             error = "Username: 3-30 letters/numbers."
         elif len(password) < 8:
             error = "Password must be at least 8 characters."
+        elif email and not valid_email(email):
+            error = "That e-mail address doesn't look right."
         elif get_user(username):
             error = "That username is taken."
         else:
-            create_user(username, password, full_name or username, role="citizen")  # sign-up is citizens only
+            create_user(username, password, full_name or username, role="citizen", email=email)  # citizens only
             hit("register")
             session.clear()
             session.permanent = True
@@ -309,10 +350,104 @@ def register():
     return render_template("login.html", role="register", error=error, next="")
 
 
+# ---------------- Forgot password (citizens, by e-mail) ----------------
+def _hash_token(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _find_citizen(who):
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE role = 'citizen' AND (username = ? OR LOWER(email) = ?)",
+                           (who, who)).fetchone()
+    return dict(row) if row else None
+
+
+@bp.route("/forgot", methods=["GET", "POST"])
+def forgot():
+    sent = False
+    error = None
+    if request.method == "POST":
+        who = request.form.get("who", "").strip().lower()
+        if is_limited("forgot"):
+            error = "Too many requests. Try again in an hour."
+        elif not who:
+            error = "Enter your username or e-mail."
+        else:
+            hit("forgot")
+            user = _find_citizen(who)
+            if user and user.get("email") and mailer.enabled():
+                token = secrets.token_urlsafe(32)
+                expires = (datetime.now() + timedelta(minutes=RESET_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+                with db.get_conn() as conn:
+                    conn.execute("UPDATE users SET reset_hash = ?, reset_expires = ? WHERE username = ?",
+                                 (_hash_token(token), expires, user["username"]))
+                link = url_for("auth.reset", token=token, _external=True)
+                mailer.send(user["email"], "Reset your password - Road Damage Dashboard",
+                            f"Hello {user['full_name'] or user['username']},\n\n"
+                            f"Open this link to choose a new password for '{user['username']}':\n{link}\n\n"
+                            f"The link works once and expires in {RESET_MINUTES} minutes. "
+                            "If you didn't ask for this, ignore this e-mail.")
+            sent = True  # same answer whether or not the account exists
+    return render_template("forgot.html", mode="forgot", sent=sent, error=error, mail_on=mailer.enabled())
+
+
+@bp.route("/reset/<token>", methods=["GET", "POST"])
+def reset(token):
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE reset_hash = ?", (_hash_token(token),)).fetchone()
+    user = dict(row) if row else None
+    if not user or not user.get("reset_expires") or user["reset_expires"] < db.now_str():
+        return render_template("forgot.html", mode="expired", sent=False, error=None, mail_on=mailer.enabled()), 400
+    error = None
+    if request.method == "POST":
+        pw = request.form.get("password", "")
+        if len(pw) < 8:
+            error = "Password must be at least 8 characters."
+        elif pw != request.form.get("password2", ""):
+            error = "The two passwords don't match."
+        else:
+            set_password(user["username"], pw)  # also cancels the link
+            return render_template("forgot.html", mode="done", sent=False, error=None, mail_on=True)
+    return render_template("forgot.html", mode="reset", username=user["username"], error=error, sent=False,
+                           mail_on=True)
+
+
+@bp.route("/account", methods=["GET", "POST"])
+def account():
+    """Logged-in users add their e-mail (for password reset) or change their password."""
+    u = current_user()
+    if u is None:
+        return redirect(url_for("auth.login", next=request.path))
+    row = get_user(u["username"])
+    notice = error = None
+    if request.method == "POST":
+        if not _csrf_ok():
+            error = "The form expired. Please try again."
+        elif request.form.get("action") == "email":
+            email = request.form.get("email", "").strip().lower()
+            if email and not valid_email(email):
+                error = "That e-mail address doesn't look right."
+            else:
+                set_email(u["username"], email)
+                notice = "E-mail saved." if email else "E-mail removed."
+        elif request.form.get("action") == "password":
+            if not check_password_hash(row["password_hash"], request.form.get("current", "")):
+                error = "Your current password is wrong."
+            elif len(request.form.get("password", "")) < (MIN_ADMIN_PASSWORD if u["role"] == "official" else 8):
+                error = "The new password is too short."
+            else:
+                set_password(u["username"], request.form["password"])
+                notice = "Password changed."
+        row = get_user(u["username"])
+    return render_template("account.html", me=u, email=row.get("email") or "", csrf=_csrf_token(),
+                           notice=notice, error=error, mail_on=mailer.enabled(),
+                           min_len=MIN_ADMIN_PASSWORD if u["role"] == "official" else 8)
+
+
 # ---------------- Manage officials (officials only) ----------------
 def list_users():
     with db.get_conn() as conn:
-        rows = conn.execute("SELECT username, full_name, role, created_at FROM users "
+        rows = conn.execute("SELECT username, full_name, role, created_at, email FROM users "
                             "ORDER BY CASE WHEN role = 'official' THEN 0 ELSE 1 END, username").fetchall()
     return [dict(r) for r in rows]
 

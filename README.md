@@ -135,6 +135,21 @@ Good to know about the free plan:
   Without the ONNX file, the online app uses the rule-based detector.
 * Supabase pauses a free project after about a week with no use. If the app shows database errors, open Supabase and click **Restore project**.
 
+### "Forgot password" e-mails (free, Brevo)
+
+Citizens can add an e-mail when they sign up, or later on **My account**. If they forget the password, **Forgot password?**
+on the login page e-mails them a link (it works once, for 30 minutes). Render's free plan blocks normal e-mail ports,
+so the app sends through Brevo's free e-mail API (300 e-mails a day):
+
+1. Sign up at <https://www.brevo.com> (free).
+2. **Senders, Domains & Dedicated IPs → Senders → Add a sender**: use your own e-mail (e.g. Gmail) and confirm the e-mail Brevo sends you.
+3. **SMTP & API → API keys → Generate a new API key**, and copy it.
+4. On Render: your service → **Environment** → add `BREVO_API_KEY` (the key) and `RDD_MAIL_FROM` (the sender e-mail
+   from step 2) → **Save, rebuild and deploy**.
+
+Without these settings the "Forgot password" page tells citizens to ask the administrator, who can set a new password
+for anyone on the **Manage officials** page. Officials never get reset e-mails; the main administrator resets their passwords.
+
 ### Use your YOLO model online (free plan)
 
 Do this once on the laptop that has your trained `models/road_damage.pt`:

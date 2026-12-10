@@ -23,6 +23,7 @@
     <a class="btn" href="/phone" title="Use this phone's accelerometer + GPS as a live road sensor">&#128241; Phone sensor mode</a>
     {% if user %}<span class="badge" title="Logged in as {{ user.username }}">{{ '🛡 Official' if user.role == 'official' else '👤 Citizen' }}: {{ user.name }}</span>
     {% if is_super_admin %}<a class="btn" href="/admin/users" title="Add officials, reset passwords, remove accounts">&#128101; Manage officials</a>{% endif %}
+    <a class="btn" href="/account" title="E-mail and password">My account</a>
     <a class="btn" href="/logout">Log out</a>{% endif %}
   </div>
 </header>

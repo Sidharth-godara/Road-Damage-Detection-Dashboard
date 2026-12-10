@@ -30,3 +30,7 @@ services:
         sync: false
       - key: RDD_S3_SECRET_KEY
         sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: RDD_MAIL_FROM
+        sync: false

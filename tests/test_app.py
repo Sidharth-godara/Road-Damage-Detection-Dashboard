@@ -504,3 +504,69 @@ def test_sign_up_is_always_citizen(anon):
     anon.post("/register", data={"username": "wannabe", "password": "secret123", "role": "official"})
     assert auth.get_user("wannabe")["role"] == "citizen"
     assert anon.get("/admin/users").status_code == 403
+
+
+# ---------------- Forgot password ----------------
+import mailer  # noqa: E402
+
+
+def test_forgot_password_by_email(anon, monkeypatch):
+    auth.reset_limits()
+    sent = []
+    monkeypatch.setattr(mailer, "enabled", lambda: True)
+    monkeypatch.setattr(mailer, "send", lambda to, subject, text, html=None: sent.append((to, text)) or True)
+    anon.post("/register", data={"username": "meena", "password": "first-pass", "email": "Meena@Example.com"})
+    anon.get("/logout")
+    r = anon.post("/forgot", data={"who": "meena@example.com"})
+    assert r.status_code == 200 and b"we've sent it a link" in r.data
+    assert sent and sent[0][0] == "meena@example.com"
+    link = [w for w in sent[0][1].split() if "/reset/" in w][0]
+    path = link[link.index("/reset/"):]
+    assert anon.post(path, data={"password": "new-pass-99", "password2": "nope"}).status_code == 200  # mismatch
+    r = anon.post(path, data={"password": "new-pass-99", "password2": "new-pass-99"})
+    assert b"Password changed" in r.data
+    assert anon.get(path).status_code == 400  # one use only
+    assert anon.post("/login", data={"username": "meena", "password": "new-pass-99"}).status_code == 302
+    # unknown accounts get the same answer and no e-mail
+    anon.get("/logout")
+    r = anon.post("/forgot", data={"who": "nobody-here"})
+    assert b"we've sent it a link" in r.data and len(sent) == 1
+    auth.reset_limits()
+
+
+def test_forgot_never_emails_officials(anon, monkeypatch):
+    auth.reset_limits()
+    sent = []
+    monkeypatch.setattr(mailer, "enabled", lambda: True)
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: sent.append(a) or True)
+    auth.set_email("admin", "admin@example.com")
+    anon.post("/forgot", data={"who": "admin"})
+    assert sent == []
+    auth.set_email("admin", None)
+    auth.reset_limits()
+
+
+def test_forgot_without_email_service(anon, monkeypatch):
+    monkeypatch.setattr(mailer, "enabled", lambda: False)
+    assert b"ask the administrator" in anon.get("/forgot").data
+
+
+def test_expired_reset_link(anon):
+    with db.get_conn() as conn:
+        conn.execute("UPDATE users SET reset_hash = ?, reset_expires = ? WHERE username = 'citizen'",
+                     (auth._hash_token("old-token"), "2000-01-01 00:00:00"))
+    assert anon.get("/reset/old-token").status_code == 400
+
+
+def test_account_page_email_and_password(anon):
+    anon.post("/register", data={"username": "arjun", "password": "arjun-pass"})
+    anon.get("/account")
+    with anon.session_transaction() as s:
+        token = s["csrf"]
+    anon.post("/account", data={"csrf": token, "action": "email", "email": "arjun@example.com"})
+    assert auth.get_user("arjun")["email"] == "arjun@example.com"
+    r = anon.post("/account", data={"csrf": token, "action": "password", "current": "wrong", "password": "x" * 9})
+    assert b"current password is wrong" in r.data
+    anon.post("/account", data={"csrf": token, "action": "password", "current": "arjun-pass", "password": "arjun-pass-2"})
+    anon.get("/logout")
+    assert anon.post("/login", data={"username": "arjun", "password": "arjun-pass-2"}).status_code == 302
