@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Road Damage Detection & Mapping Dashboard - Bengaluru</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><circle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%23dc3c3d%22/></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>Road Damage Detection &amp; Mapping Dashboard</h1>
+    <p class="sub">AI-Powered Mobile Urban Intelligence Platform &middot; Bengaluru prototype
+      <span class="note" title="Dataset images have no GPS, so records use sample Bengaluru coordinates">&#9432; map locations are sample coordinates</span></p>
+  </div>
+  <div class="top-actions">
+    <span id="engineBadge" class="badge" title="Detection engine used for uploaded photos">detector: …</span>
+    <button id="btnReport" class="btn primary">+ Report damage (upload photo)</button>
+    <a id="btnCsv" class="btn" href="/api/export.csv">Export CSV</a>
+    <a id="btnGeo" class="btn" href="/api/export.geojson">Export GeoJSON</a>
+    <a class="btn" href="/phone" title="Use this phone's accelerometer + GPS as a live road sensor">&#128241; Phone sensor mode</a>
+    {% if user %}<span class="badge" title="Logged in as {{ user.username }}">{{ '🛡 Official' if user.role == 'official' else '👤 Citizen' }}: {{ user.name }}</span>
+    <a class="btn" href="/logout">Log out</a>{% endif %}
+  </div>
+</header>
+
+<section class="tiles" id="tiles">
+  <div class="tile"><span class="lbl">Total detections</span><span class="val" id="tTotal">–</span></div>
+  <div class="tile"><span class="lbl">Open (not repaired)</span><span class="val" id="tOpen">–</span></div>
+  <div class="tile"><span class="lbl">High severity open</span><span class="val" id="tHigh">–</span></div>
+  <div class="tile"><span class="lbl">Critical priority</span><span class="val" id="tCritical">–</span></div>
+  <div class="tile"><span class="lbl">Repaired (AI verified)</span><span class="val" id="tRepaired">–</span></div>
+  <div class="tile"><span class="lbl">New in last 7 days</span><span class="val" id="tWeek">–</span></div>
+</section>
+
+<main class="layout">
+  <aside class="panel filters">
+    <h2>Filters</h2>
+    <label>Damage type</label>
+    <div id="fType" class="checks"></div>
+    <label>Severity</label>
+    <div id="fSeverity" class="checks"></div>
+    <label for="fStatus">Repair status</label>
+    <select id="fStatus"><option value="">All</option></select>
+    <label for="fSource">Data source</label>
+    <select id="fSource"><option value="">All</option></select>
+    <label for="fArea">Area</label>
+    <select id="fArea"><option value="">All areas</option></select>
+    <label>Date range</label>
+    <div class="row2"><input type="date" id="fFrom" aria-label="From date"><input type="date" id="fTo" aria-label="To date"></div>
+    <label for="fQ">Search</label>
+    <input type="search" id="fQ" placeholder="area, type, image name…">
+    <button id="btnReset" class="btn small">Reset filters</button>
+
+    <h2>Map layers</h2>
+    <label class="inline"><input type="checkbox" id="lyrMarkers" checked> Markers</label>
+    <label class="inline"><input type="checkbox" id="lyrHeat"> Heatmap (hotspots)</label>
+    <label class="inline"><input type="checkbox" id="autoRefresh"> Auto-refresh every 5 s (live bus feed)</label>
+  </aside>
+
+  <section class="mapwrap">
+    <div id="map"></div>
+  </section>
+
+  <aside class="panel side">
+    <div id="priorityView">
+      <h2>Maintenance priority <small>(top 10 open)</small></h2>
+      <p class="hint">Score 0–100 from severity, confidence, repeat reports and nearby hazards. Click a row to locate it.</p>
+      <ol id="priorityList" class="prio"></ol>
+    </div>
+
+    <div id="reportView" hidden>
+      <h2 id="reportTitle">Report road damage</h2>
+      <p id="verifyNote" class="hint" hidden></p>
+      <form id="reportForm">
+        <label for="rImage">Road photo</label>
+        <input type="file" id="rImage" accept="image/*,.heic,.heif" required>
+        <label>Location</label>
+        <p class="hint">Taken from the photo's GPS when it has one. Otherwise your device GPS is used, or <b>click the exact spot on the map</b>.</p>
+        <p id="locStatus" class="locstatus"></p>
+        <div class="row2"><input id="rLat" placeholder="latitude" aria-label="Latitude"><input id="rLng" placeholder="longitude" aria-label="Longitude"></div>
+        <button type="button" id="btnMyLoc" class="btn small">Use my current location</button>
+        <div class="row-btns">
+          <button type="submit" class="btn primary" id="btnDetect">Run detection &amp; save</button>
+          <button type="button" class="btn" id="btnCancel">Close</button>
+        </div>
+      </form>
+      <div id="reportResult"></div>
+    </div>
+  </aside>
+</main>
+
+<section class="charts">
+  <div class="card"><h3>Detections by damage type</h3><div class="chartbox"><canvas id="cType"></canvas></div></div>
+  <div class="card"><h3>Detections by severity</h3><div class="chartbox"><canvas id="cSeverity"></canvas></div></div>
+  <div class="card"><h3>New detections per week (last 12 weeks)</h3><div class="chartbox"><canvas id="cTrend"></canvas></div></div>
+  <div class="card"><h3>Open hazards by area (top 8)</h3><div class="chartbox"><canvas id="cArea"></canvas></div></div>
+</section>
+
+<section class="card tablecard">
+  <h3>Records <small id="recCount"></small></h3>
+  <div class="tablewrap">
+    <table id="recTable">
+      <thead><tr>
+        <th data-k="id">ID</th><th data-k="damage_type">Type</th><th data-k="severity">Severity</th>
+        <th data-k="confidence">Conf.</th><th data-k="area">Area</th><th data-k="status">Status</th>
+        <th data-k="report_count">Reports</th><th data-k="priority">Priority</th>
+        <th data-k="data_source">Source</th><th data-k="last_reported">Last reported</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card tablecard">
+  <h3>Repair history <small>(hazards verified as repaired and removed from the map)</small></h3>
+  <p class="hint">A hazard is marked repaired automatically when someone uploads a new photo of the same spot (within
+    <span id="verifyRadius">25</span> m) and the AI detector finds no damage in it.</p>
+  <div class="tablewrap">
+    <table id="repTable" class="rectable">
+      <thead><tr><th>ID</th><th>Type</th><th>Area</th><th>Reported</th><th>Repaired</th><th>Verified by</th><th>Before</th><th>After</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<footer>Mini project prototype &middot; Flask + SQLite + Leaflet.js + OpenStreetMap &middot; Sample images are synthetic unless the Kaggle dataset is imported.</footer>
+
+<script src="{{ url_for('static', filename='vendor/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/leaflet-heat.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>window.CURRENT_USER = {{ user|tojson }};</script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
