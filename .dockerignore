@@ -1,0 +1,14 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+road_damage.db
+.secret_key
+static/uploads/*
+!static/uploads/.gitkeep
+datasets/
+runs/
+static/images/dataset/
+*.zip
+.git/
