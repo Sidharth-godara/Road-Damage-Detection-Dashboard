@@ -475,3 +475,32 @@ def test_cannot_remove_self_or_last_official(client):
     token = (client.get("/admin/users"), _csrf(client))[1]
     r = client.post("/admin/users", data={"csrf": token, "action": "delete", "username": "admin"})
     assert r.status_code == 400 and auth.get_user("admin") is not None
+
+
+def test_only_main_admin_manages_accounts(client):
+    token = (client.get("/admin/users"), _csrf(client))[1]
+    client.post("/admin/users", data={"csrf": token, "action": "add", "username": "plainofficer",
+                                      "full_name": "Rahul Sharma", "password": "strong-pass-2", "role": "official"})
+    o = app_module.app.test_client()
+    o.post("/admin/login", data={"username": "plainofficer", "password": "strong-pass-2"})
+    assert o.get("/api/me").json["user"]["role"] == "official"
+    assert o.get("/admin/users").status_code == 403          # a normal official can't manage accounts
+    assert b"Manage officials" not in o.get("/").data         # and doesn't see the button
+    assert b"Manage officials" in client.get("/").data         # the main admin does
+    with o.session_transaction() as s:
+        s["csrf"] = "t"
+    r = o.post("/admin/users", data={"csrf": "t", "action": "add", "username": "sneaky",
+                                     "password": "strong-pass-3", "role": "official"})
+    assert r.status_code == 403 and auth.get_user("sneaky") is None
+    client.post("/admin/users", data={"csrf": token, "action": "delete", "username": "plainofficer"})
+
+
+def test_main_admin_comes_from_settings(monkeypatch):
+    monkeypatch.setenv("RDD_ADMIN_USERNAME", "Boss")
+    assert auth.super_admin_username() == "boss"
+
+
+def test_sign_up_is_always_citizen(anon):
+    anon.post("/register", data={"username": "wannabe", "password": "secret123", "role": "official"})
+    assert auth.get_user("wannabe")["role"] == "citizen"
+    assert anon.get("/admin/users").status_code == 403

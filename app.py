@@ -88,7 +88,8 @@ def protect_api():
 
 @app.context_processor
 def template_flags():
-    return {"demo_users": auth.demo_users_enabled(), "sample_data": sample_data_enabled()}
+    return {"demo_users": auth.demo_users_enabled(), "sample_data": sample_data_enabled(),
+            "is_super_admin": auth.is_super_admin()}
 
 
 MEDIA_PREFIXES = ("uploads/", "images/")

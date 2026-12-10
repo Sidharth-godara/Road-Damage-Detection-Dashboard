@@ -53,7 +53,7 @@
         <select id="r" name="role"><option value="official">Official</option><option value="citizen">Citizen</option></select></div>
       <div><button type="submit">Add account</button></div>
     </form>
-    <p class="hint">Officials can verify repairs, change status, correct the AI and manage accounts. Give the password to the person privately; they log in at <b>/admin/login</b>.</p>
+    <p class="hint">Officials can verify repairs, change status and correct the AI. Only you, the main administrator, can manage accounts. Citizens can also sign up by themselves at <b>/register</b>; nobody can sign up as an official. Give the password to the person privately; officials log in at <b>/admin/login</b>.</p>
   </section>
 
   <section class="card">
@@ -90,7 +90,7 @@
       {% endfor %}
       </tbody>
     </table>
-    {% if env_admin %}<p class="hint">Note: <b>{{ env_admin }}</b> comes from the server settings (RDD_ADMIN_USERNAME). If you remove it or change its password here, it comes back with the password from the settings the next time the server restarts. To change it for good, edit the setting on Render.</p>{% endif %}
+    {% if env_admin %}<p class="hint">Note: your account <b>{{ env_admin }}</b> comes from the server settings (RDD_ADMIN_USERNAME). If you change its password here, it goes back to the password in the settings the next time the server restarts. To change it for good, edit RDD_ADMIN_PASSWORD on Render.</p>{% endif %}
   </section>
 </main>
 </body>

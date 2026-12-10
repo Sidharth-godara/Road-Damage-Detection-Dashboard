@@ -165,6 +165,20 @@ def is_official():
     return bool(u) and u["role"] == "official"
 
 
+def super_admin_username():
+    """The main official, who alone can manage accounts: RDD_ADMIN_USERNAME from the server settings
+    (on your own computer without that setting, the demo account 'admin')."""
+    name = os.environ.get("RDD_ADMIN_USERNAME", "").strip().lower()
+    if name:
+        return name
+    return "admin" if demo_users_enabled() else ""
+
+
+def is_super_admin():
+    u = current_user()
+    return bool(u) and u["role"] == "official" and u["username"] == super_admin_username()
+
+
 def login_required(view):
     @wraps(view)
     def wrapper(*a, **kw):
@@ -286,7 +300,7 @@ def register():
         elif get_user(username):
             error = "That username is taken."
         else:
-            create_user(username, password, full_name or username)  # always citizen
+            create_user(username, password, full_name or username, role="citizen")  # sign-up is citizens only
             hit("register")
             session.clear()
             session.permanent = True
@@ -331,12 +345,12 @@ def _users_page(error=None, notice=None, status=200):
 
 @bp.route("/admin/users", methods=["GET", "POST"])
 def manage_users():
-    """Officials add officials, reset passwords and remove accounts."""
+    """The main administrator (RDD_ADMIN_USERNAME) adds officials, resets passwords and removes accounts."""
     if current_user() is None:
         return redirect(url_for("auth.admin_login", next=request.path))
-    if not is_official():
+    if not is_super_admin():
         return render_template("login.html", role="official", next=request.path,
-                               error="Only a municipal official can manage accounts. Log in as an official."), 403
+                               error="Only the main administrator can manage accounts."), 403
     if request.method == "GET":
         return _users_page()
     if not _csrf_ok():

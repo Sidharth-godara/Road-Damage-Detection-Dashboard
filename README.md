@@ -64,8 +64,9 @@ Passwords are stored hashed (werkzeug) in the same SQLite database (`users` tabl
 
 * **Demo accounts are only for your own computer.** When the app runs online (Render, Hugging Face, or `RDD_ONLINE=1`)
   the demo accounts are switched off and deleted, and their passwords are not shown on the login page.
-  The first official account comes from the settings below. After that, an official can add more officials,
-  reset passwords and remove accounts on the **Manage officials** page (`/admin/users`, button in the dashboard header).
+  The main official (the administrator) comes from the settings below (`RDD_ADMIN_USERNAME`). Only this account can
+  add officials, reset passwords and remove accounts, on the **Manage officials** page (`/admin/users`, button in the
+  dashboard header). Other officials handle road reports only. Public sign-up (`/register`) always makes a citizen.
   `python scripts/create_user.py officer1 --role official` also works from a laptop.
 * **Everything needs a login**: every page and every `/api/...` route, including photo upload and the data exports.
   Only `/api/me` is open.
