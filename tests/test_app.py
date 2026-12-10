@@ -1,0 +1,274 @@
+"""
+Automated tests for the report's test cases (Table 8.1) plus the added features.
+Run:  python -m pytest -q
+"""
+import io
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ["RDD_DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["RDD_DETECTOR"] = "heuristic"
+os.environ["RDD_GEOCODE"] = "0"  # no internet calls in tests
+
+import pytest  # noqa: E402
+
+import app as app_module  # noqa: E402
+import database as db  # noqa: E402
+from sample_data import make_synthetic_image  # noqa: E402
+
+
+UPLOADS = os.path.join(ROOT, "static", "uploads")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def clean_uploads():
+    """Remove images that the upload tests write to static/uploads."""
+    before = set(os.listdir(UPLOADS)) if os.path.isdir(UPLOADS) else set()
+    yield
+    for f in set(os.listdir(UPLOADS)) - before if os.path.isdir(UPLOADS) else []:
+        os.remove(os.path.join(UPLOADS, f))
+
+
+@pytest.fixture()
+def client():
+    """Logged in as the demo official (can change status / verify repairs)."""
+    c = app_module.app.test_client()
+    c.post("/admin/login", data={"username": "admin", "password": "admin123"})
+    return c
+
+
+@pytest.fixture()
+def anon():
+    return app_module.app.test_client()
+
+
+def test_tc01_dashboard_loads(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert b'id="map"' in r.data
+
+
+def test_tc02_records_json(client):
+    r = client.get("/api/detections")
+    assert r.is_json and r.json["count"] >= 100
+    rec = r.json["detections"][0]
+    for f in ("id", "image_name", "latitude", "longitude", "damage_type", "severity",
+              "confidence", "timestamp", "image_path", "data_source"):
+        assert f in rec  # Table 6.1 fields
+
+
+def test_tc03_tc04_coordinates_in_bengaluru(client):
+    for e in client.get("/api/detections").json["detections"]:
+        assert 12.7 < e["latitude"] < 13.2 and 77.4 < e["longitude"] < 77.9
+
+
+def test_tc05_severity_values(client):
+    sev = {e["severity"] for e in client.get("/api/detections").json["detections"]}
+    assert sev <= set(db.SEVERITIES)
+
+
+def test_tc07_stats_consistent(client):
+    s = client.get("/api/stats").json
+    assert s["total"] == sum(s["by_type"].values()) == sum(s["by_severity"].values())
+
+
+def test_tc08_filter_by_type(client):
+    r = client.get("/api/detections?type=Pothole").json
+    assert r["count"] > 0 and all(e["damage_type"] == "Pothole" for e in r["detections"])
+    s = client.get("/api/stats?type=Pothole").json
+    assert s["open"] == r["count"]  # map shows open hazards; stats also count repaired ones
+    assert s["total"] == client.get("/api/detections?type=Pothole&include_repaired=1").json["count"]
+
+
+def test_tc09_filter_by_severity(client):
+    r = client.get("/api/detections?severity=High,Medium").json
+    assert all(e["severity"] in ("High", "Medium") for e in r["detections"])
+
+
+def test_tc10_record_without_image(client):
+    ev, _ = db.insert_event({"latitude": 12.95, "longitude": 77.6, "damage_type": "Pothole",
+                             "severity": "Low", "confidence": 0.7}, merge_duplicates=False)
+    r = client.get(f"/api/detections/{ev['id']}")
+    assert r.status_code == 200 and r.json["image_path"] is None
+
+
+def test_post_live_record_and_duplicate_merge(client):
+    body = {"latitude": 12.9001, "longitude": 77.5001, "damage_type": "Pothole", "severity": "Medium",
+            "confidence": 0.8, "data_source": "live_sensor", "bus_id": "TEST-BUS"}
+    r1 = client.post("/api/detections", json=body)
+    assert r1.status_code == 201
+    body.update(latitude=12.90012, severity="High")  # ~1-2 m away -> same hazard
+    r2 = client.post("/api/detections", json=body)
+    assert r2.status_code == 200 and r2.json["merged_with_existing"]
+    assert r2.json["detection"]["report_count"] == 2 and r2.json["detection"]["severity"] == "High"
+
+
+def test_invalid_record_rejected(client):
+    assert client.post("/api/detections", json={"latitude": "x"}).status_code == 400
+    assert client.post("/api/detections", json={"latitude": 1, "longitude": 1,
+                                                 "damage_type": "Banana"}).status_code == 400
+
+
+def test_manual_repaired_is_blocked(client):
+    eid = client.get("/api/priority?limit=1").json["priority"][0]["id"]
+    assert client.patch(f"/api/detections/{eid}", json={"status": "Repaired"}).status_code == 403
+    assert client.patch(f"/api/detections/{eid}", json={"status": "In Progress"}).status_code == 200
+    assert client.patch(f"/api/detections/{eid}", json={"status": "Bogus"}).status_code == 400
+    assert client.patch(f"/api/detections/{eid}", json={"damage_type": "Pothole"}).status_code == 200
+    assert client.patch(f"/api/detections/{eid}", json={"damage_type": "Banana"}).status_code == 400
+    assert client.delete(f"/api/detections/{eid}").status_code == 405  # nobody can delete hazards
+
+
+def test_priority_sorted(client):
+    p = [e["priority"] for e in client.get("/api/priority?limit=20").json["priority"]]
+    assert p == sorted(p, reverse=True) and all(0 <= x <= 100 for x in p)
+
+
+def test_upload_detects_pothole(client):
+    img, _ = make_synthetic_image("Pothole", seed=999)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG")
+    buf.seek(0)
+    r = client.post("/api/detect", data={"image": (buf, "pothole.jpg"), "latitude": "12.97",
+                                         "longitude": "77.60"}, content_type="multipart/form-data")
+    assert r.status_code == 200, r.json
+    assert any(d["damage_type"] == "Pothole" for d in r.json["detections"])
+    assert r.json["saved"] and os.path.exists(os.path.join(ROOT, r.json["annotated_image"].lstrip("/")))
+
+
+def test_upload_requires_location(client):
+    img, _ = make_synthetic_image("Pothole", seed=998)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG")
+    buf.seek(0)
+    r = client.post("/api/detect", data={"image": (buf, "p.jpg")}, content_type="multipart/form-data")
+    assert r.status_code == 400
+
+
+def test_exports(client):
+    csv_r = client.get("/api/export.csv?severity=High")
+    assert csv_r.status_code == 200 and csv_r.data.startswith(b"id,image_name")
+    gj = client.get("/api/export.geojson").json
+    assert gj["type"] == "FeatureCollection" and gj["features"]
+
+
+def _upload(client, img, lat, lon, name="photo.jpg"):
+    buf = io.BytesIO()
+    img.save(buf, "JPEG")
+    buf.seek(0)
+    return client.post("/api/detect", data={"image": (buf, name), "latitude": str(lat), "longitude": str(lon)},
+                       content_type="multipart/form-data")
+
+
+def test_ai_verifies_repair_with_clean_photo(client):
+    from sample_data import make_clean_road_image
+    ev, _ = db.insert_event({"latitude": 12.8800, "longitude": 77.5500, "damage_type": "Pothole",
+                             "severity": "High", "confidence": 0.9}, merge_duplicates=False)
+    far, _ = db.insert_event({"latitude": 12.8810, "longitude": 77.5500, "damage_type": "Pothole",
+                              "severity": "High", "confidence": 0.9}, merge_duplicates=False)  # ~110 m away
+    # photo still shows damage -> not repaired
+    dmg, _ = make_synthetic_image("Pothole", seed=4242)
+    r = _upload(client, dmg, 12.88005, 77.55)
+    assert r.json["detections"] and not r.json["auto_repaired"]
+    assert db.get_event(ev["id"])["status"] != "Repaired"
+    # clean photo of the same spot (~6 m away) -> AI marks it repaired
+    r = _upload(client, make_clean_road_image(1), 12.88005, 77.55)
+    assert r.json["detections"] == []
+    assert ev["id"] in [h["id"] for h in r.json["auto_repaired"]]
+    assert far["id"] not in [h["id"] for h in r.json["auto_repaired"]]
+    assert db.get_event(ev["id"])["status"] == "Repaired" and db.get_event(ev["id"])["repair_image"]
+    ids_on_map = [e["id"] for e in client.get("/api/detections").json["detections"]]
+    assert ev["id"] not in ids_on_map and far["id"] in ids_on_map
+    assert ev["id"] in [e["id"] for e in client.get("/api/repairs").json["repairs"]]
+
+
+def test_exif_gps_is_used(client):
+    from PIL import Image
+    img, _ = make_synthetic_image("Pothole", seed=77)
+    exif = Image.Exif()
+    exif[0x8825] = {1: "N", 2: (12.0, 58.0, 30.5), 3: "E", 4: (77.0, 35.0, 40.2)}
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", exif=exif)
+    buf.seek(0)
+    gps = client.post("/api/photo-gps", data={"image": (io.BytesIO(buf.getvalue()), "g.jpg")},
+                      content_type="multipart/form-data").json["gps"]
+    assert abs(gps["lat"] - 12.975139) < 1e-5 and abs(gps["lon"] - 77.594500) < 1e-5
+    r = client.post("/api/detect", data={"image": (buf, "g.jpg"), "latitude": "1", "longitude": "1"},
+                    content_type="multipart/form-data").json
+    assert r["location_source"] == "photo GPS (EXIF)" and abs(r["location"][0] - 12.975139) < 1e-5
+
+
+# ---------------- login + phone sensor mode ----------------
+def test_pages_need_login(anon):
+    for page in ("/", "/phone"):
+        r = anon.get(page)
+        assert r.status_code == 302 and "/login" in r.headers["Location"]
+    assert anon.get("/login").status_code == 200
+    assert anon.get("/admin/login").status_code == 200
+
+
+def test_citizen_login_and_limits(anon):
+    r = anon.post("/login", data={"username": "citizen", "password": "citizen123"})
+    assert r.status_code == 302
+    assert anon.get("/").status_code == 200
+    assert anon.get("/api/me").json["user"]["role"] == "citizen"
+    eid = anon.get("/api/detections").json["detections"][0]["id"]
+    assert anon.patch(f"/api/detections/{eid}", json={"status": "In Progress"}).status_code == 403
+
+
+def test_wrong_password_and_wrong_page(anon):
+    r = anon.post("/login", data={"username": "citizen", "password": "nope"})
+    assert b"Wrong username or password" in r.data
+    r = anon.post("/login", data={"username": "admin", "password": "admin123"})
+    assert b"Official login" in r.data  # officials must use /admin/login
+    assert anon.get("/api/me").json["user"] is None
+
+
+def test_register_citizen(anon):
+    r = anon.post("/register", data={"username": "ravi", "password": "secret12", "full_name": "Ravi"})
+    assert r.status_code == 302
+    assert anon.get("/api/me").json["user"] == {"username": "ravi", "role": "citizen", "name": "Ravi"}
+    assert anon.post("/register", data={"username": "ravi", "password": "secret12"}).status_code == 200  # taken
+
+
+def test_logout(client):
+    assert client.get("/api/me").json["user"]["role"] == "official"
+    client.get("/logout")
+    assert client.get("/api/me").json["user"] is None
+
+
+def test_phone_page_and_phone_report(client):
+    r = client.get("/phone")
+    assert r.status_code == 200 and b"phone.js" in r.data
+    body = {"latitude": 12.9352, "longitude": 77.6245, "damage_type": "Pothole", "severity": "High",
+            "confidence": 0.9, "data_source": "live_sensor", "bus_id": "Phone-1",
+            "notes": "Phone IMU jolt 9.1 m/s2"}
+    # the sensor endpoint stays open (no login) for phones and the bus simulator
+    r = app_module.app.test_client().post("/api/detections", json=body)
+    assert r.status_code in (200, 201) and r.json["detection"]["data_source"] == "live_sensor"
+
+
+def test_repeat_report_updates_last_reported(client):
+    body = {"latitude": 12.9500, "longitude": 77.5800, "damage_type": "Pothole", "severity": "Low",
+            "confidence": 0.6, "data_source": "live_sensor", "bus_id": "Phone-1",
+            "timestamp": "2026-01-01 08:00:00"}
+    first = client.post("/api/detections", json=body).json["detection"]
+    assert first["last_reported"] == "2026-01-01 08:00:00"
+    second = client.post("/api/detections", json={**body, "timestamp": "2026-12-02 10:30:00", "bus_id": "Phone-2"}).json
+    assert second["merged_with_existing"]
+    d = second["detection"]
+    assert d["timestamp"] == "2026-01-01 08:00:00"        # first seen kept
+    assert d["last_reported"] == "2026-12-02 10:30:00"    # latest report shown
+    assert d["bus_id"] == "Phone-2" and d["report_count"] == 2
+
+
+def test_area_name_far_from_bengaluru(client):
+    # inside Bengaluru -> nearby locality
+    assert db.nearest_area(12.9360, 77.6250) == "Koramangala"
+    # near Mumbai -> NOT a Bengaluru name (offline in tests, so the coordinates are shown)
+    r = client.post("/api/detections", json={"latitude": 19.0760, "longitude": 72.8777,
+                    "damage_type": "Pothole", "severity": "High", "data_source": "live_sensor"})
+    assert r.json["detection"]["area"].startswith("Outside Bengaluru")
