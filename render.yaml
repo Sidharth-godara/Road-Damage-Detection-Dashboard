@@ -1,0 +1,32 @@
+# Render Blueprint: Render reads this file when you click "New > Blueprint".
+# Values marked sync: false are asked for in the Render dashboard (they stay private).
+services:
+  - type: web
+    name: road-damage-dashboard
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /login
+    envVars:
+      - key: RDD_ONLINE
+        value: "1"
+      - key: RDD_SECRET_KEY
+        generateValue: true
+      - key: RDD_SENSOR_KEY
+        generateValue: true
+      - key: RDD_ADMIN_USERNAME
+        sync: false
+      - key: RDD_ADMIN_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: RDD_S3_BUCKET
+        value: road-photos
+      - key: RDD_S3_ENDPOINT
+        sync: false
+      - key: RDD_S3_REGION
+        sync: false
+      - key: RDD_S3_ACCESS_KEY
+        sync: false
+      - key: RDD_S3_SECRET_KEY
+        sync: false

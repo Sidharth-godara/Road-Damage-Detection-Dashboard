@@ -62,7 +62,7 @@ Passwords are stored hashed (werkzeug) in the same SQLite database (`users` tabl
 
 ### Security rules (important when the app is online)
 
-* **Demo accounts are only for your own computer.** When the app runs online (Hugging Face, or `RDD_ONLINE=1`)
+* **Demo accounts are only for your own computer.** When the app runs online (Render, Hugging Face, or `RDD_ONLINE=1`)
   the demo accounts are switched off and deleted, and their passwords are not shown on the login page.
   The real official account comes from the settings below, or from `python scripts/create_user.py officer1 --role official`.
 * **Everything needs a login**: every page and every `/api/...` route, including photo upload and the data exports.
@@ -78,10 +78,10 @@ Passwords are stored hashed (werkzeug) in the same SQLite database (`users` tabl
 | `RDD_SECRET_KEY` | Signs the login cookie. Set a long random value online. |
 | `RDD_ADMIN_USERNAME`, `RDD_ADMIN_PASSWORD` | Creates the official account at start-up (password at least 10 characters). |
 | `RDD_SENSOR_KEY` | Key the bus sensors send in `X-API-Key`. |
-| `RDD_ONLINE=1` | Tells the app it is online (set automatically on Hugging Face). |
+| `RDD_ONLINE=1` | Tells the app it is online (the Dockerfile sets it, so Render and Hugging Face have it automatically). |
 | `RDD_DEMO_USERS=1` or `0` | Force the demo accounts on or off. |
 
-`deploy_to_huggingface.bat` asks for the official username and password and sets all of these for you.
+On Render, `render.yaml` asks for the official username and password and makes the keys for you (section 1c).
 
 ## 1b. Phone sensor mode (real IMU + GPS from your mobile)
 
@@ -104,22 +104,38 @@ It appears on the map as a purple dashed **LIVE** marker. Severity: jolt ≥ 8 =
 If motion does not work on iPhone: Settings → Safari → **Motion & Orientation Access** → on, then reload.
 Keep the phone screen on and the page open (the page tries to keep the screen awake).
 
-## 1c. Put it online (free, Hugging Face Spaces)
+## 1c. Put it online for free (Render)
 
-This gives a public `https://...hf.space` address, so phones work anywhere with no certificate warning.
+This gives a public `https://...onrender.com` address, so phones work anywhere with no certificate warning.
+Do section 1d (Supabase) first, so you have the database and photo values ready.
 
-1. Make a free account at <https://huggingface.co/join> and confirm your email.
-2. Open <https://huggingface.co/settings/tokens> → **Create new token** → choose **Write** → **Create** → copy the token.
-3. Make sure your model is at `models/road_damage.pt` (optional).
-4. Double-click **`deploy_to_huggingface.bat`**. Paste the token (it stays hidden), press Enter, then press Enter again to accept the name.
-   The first time, answer **y** to "Set up the official login" and choose the official username and password.
-   It also makes the bus sensor key and prints it once. Online, the demo accounts do not work.
-5. Open the "Build progress" link it prints. The first build takes about 5–10 minutes. When it says **Running**, open
-   `https://<your-username>-road-damage-dashboard.hf.space` (the address is printed). Add `/phone` for phone sensor mode.
+1. Go to <https://render.com> and click **Get Started**. Sign up with **GitHub** (no credit card needed).
+2. In Render click **New +** (top right), then **Blueprint**.
+3. Under "Connect a repository", click **Configure account / GitHub**, allow access to this repository, then pick it and click **Connect**.
+4. Render reads `render.yaml` and shows a form. Fill in:
+   * `RDD_ADMIN_USERNAME`: the official's login name, e.g. `officer`
+   * `RDD_ADMIN_PASSWORD`: a password of at least 10 characters
+   * `DATABASE_URL`: the Supabase **Session pooler** string (section 1d, step 2)
+   * `RDD_S3_ENDPOINT`, `RDD_S3_REGION`, `RDD_S3_ACCESS_KEY`, `RDD_S3_SECRET_KEY`: from Supabase Storage settings (section 1d, step 4)
 
-Good to know: free Spaces go to sleep after about 2 days without visitors (the first visit then takes ~1 minute),
-and without a database (section 1d) new reports are lost when the Space restarts. Open it 10 minutes before a demo.
-To upload changes, run the .bat file again. The `Dockerfile` in this folder is what Hugging Face builds.
+   `RDD_SECRET_KEY` and `RDD_SENSOR_KEY` are made automatically. Click **Deploy Blueprint**.
+5. The first build takes about 5 minutes. When it says **Live**, open the `https://road-damage-dashboard-xxxx.onrender.com`
+   address shown at the top. Log in at `/admin/login`. Add `/phone` for phone sensor mode.
+
+Every push to GitHub redeploys the app automatically. To see the bus sensor key: open the service → **Environment**.
+
+Good to know about the free plan:
+* The app **sleeps after 15 minutes** without visitors. The next visit takes about 1 minute to wake it, so open it a few minutes before a demo.
+  Your data is safe, because it is in Supabase.
+* Free instances have 512 MB of memory, so the online app uses the **rule-based detector**, not YOLO. The real YOLO model
+  needs about 1.5 GB: pick a paid instance and build with `WITH_YOLO=1` (see the top of the `Dockerfile`).
+* Supabase pauses a free project after about a week with no use. If the app shows database errors, open Supabase and click **Restore project**.
+
+### Other option: Hugging Face Spaces (now needs PRO)
+
+Hugging Face now asks for a PRO subscription to run Docker Spaces. If you have one, double-click
+**`deploy_to_huggingface.bat`**, paste a **Write** token from <https://huggingface.co/settings/tokens>, and answer **y**
+to both setup questions.
 
 ## 1d. Keep data and photos permanently (PostgreSQL + cloud storage)
 
@@ -132,12 +148,12 @@ PostgreSQL database and photo storage:
    and save the database password somewhere safe.
 2. **Database:** click **Connect** at the top of the project. Copy the **Session pooler** connection string
    (it starts with `postgresql://`) and put your database password in place of `[YOUR-PASSWORD]`.
-   Use the pooler string, because Hugging Face can't reach the "Direct connection" address.
+   Use the pooler string, because most free hosts (Render too) can't reach the "Direct connection" address.
 3. **Photos:** open **Storage**, then **New bucket**, name it `road-photos`, and keep it **private** (photos are
    served only to logged-in users through the app).
 4. In **Storage, Settings (S3 Connection)**, copy the **Endpoint** and **Region**, then **New access key** and copy
    the access key ID and the secret access key.
-5. Run `deploy_to_huggingface.bat` and answer **y** to "Connect a permanent database and photo storage", then paste the values.
+5. Paste these values into Render (section 1c, step 4).
 
 The app creates its tables by itself on the first start. When it starts online with an empty database it does
 **not** add the 140 fake sample records (set `RDD_SAMPLE_DATA=1` if you want them for a demo).

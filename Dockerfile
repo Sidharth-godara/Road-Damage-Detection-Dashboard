@@ -1,25 +1,38 @@
-# Docker image for Hugging Face Spaces (free, gives a public https:// address).
-# Also works anywhere Docker runs:  docker build -t rdd . && docker run -p 7860:7860 rdd
+# Docker image for Render (free), Hugging Face Spaces, or anywhere Docker runs:
+#   docker build -t rdd . && docker run -p 7860:7860 rdd
+#
+# By default the image is LIGHT (about 300 MB, fits the 512 MB RAM of free hosts) and uses the
+# rule-based detector. To include the real YOLO model (needs about 1.5 GB RAM, a paid instance), build with
+#   docker build --build-arg WITH_YOLO=1 -t rdd .
+# and put your weights at models/road_damage.pt.
 FROM python:3.11-slim-bookworm
 
-# libGL / glib are needed by OpenCV (used by the YOLO library)
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+ARG WITH_YOLO=0
 
-# Hugging Face runs the container as user 1000, so the app folder must be writable by it
+# libGL / glib are needed by OpenCV (only used by the YOLO library)
+RUN if [ "$WITH_YOLO" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Some hosts run the container as user 1000, so the app folder must be writable by it
 RUN useradd -m -u 1000 user
 WORKDIR /app
 
 COPY requirements.txt requirements-yolo.txt requirements-cloud.txt ./
 # CPU-only PyTorch is ~10x smaller than the default GPU build
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --no-cache-dir -r requirements-yolo.txt -r requirements-cloud.txt gunicorn
+RUN if [ "$WITH_YOLO" = "1" ]; then \
+      pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu \
+      && pip install --no-cache-dir -r requirements-yolo.txt; \
+    fi \
+    && pip install --no-cache-dir -r requirements.txt -r requirements-cloud.txt gunicorn
 
 COPY --chown=user . .
 RUN mkdir -p static/uploads && chown -R user:user /app
 USER user
 
-ENV PORT=7860 PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/Ultralytics
+# RDD_ONLINE=1: login cookies for https, no demo accounts, no fake sample data
+ENV PORT=7860 PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/Ultralytics RDD_ONLINE=1
 EXPOSE 7860
-# 1 worker (SQLite + one YOLO model in memory), several threads for many visitors
+# 1 worker (keeps memory low), several threads for many visitors
 CMD ["sh", "-c", "gunicorn app:app --bind 0.0.0.0:${PORT} --workers 1 --threads 8 --timeout 180"]
