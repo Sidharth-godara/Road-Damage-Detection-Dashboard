@@ -107,6 +107,14 @@ It appears on the map as a purple dashed **LIVE** marker. Severity: jolt ≥ 8 =
 If motion does not work on iPhone: Settings → Safari → **Motion & Orientation Access** → on, then reload.
 Keep the phone screen on and the page open (the page tries to keep the screen awake).
 
+### Using it on a phone
+
+Every page fits a phone screen. On the dashboard the buttons sit behind the **☰ menu**, filters fold away under
+**Filters & map layers**, and a blue **📷 Report damage** button stays at the bottom corner. Wide tables scroll sideways.
+On the live https site you can also install it like an app: Android Chrome → ⋮ → **Install app** (or **Add to Home
+screen**); iPhone Safari → Share → **Add to Home Screen**. It opens full screen with the app icon. Nothing is cached
+offline, so the data is always live.
+
 ## 1c. Put it online for free (Render)
 
 This gives a public `https://...onrender.com` address, so phones work anywhere with no certificate warning.

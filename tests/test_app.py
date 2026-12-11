@@ -214,6 +214,7 @@ def test_pages_need_login(anon):
         assert r.status_code == 302 and "/login" in r.headers["Location"]
     home = anon.get("/")  # visitors see the citizen login page, not the dashboard
     assert home.status_code == 200 and b'id="map"' not in home.data and b"Citizen login" in home.data
+    assert b'action="/login"' in home.data  # the home page's form posts to /login (posting to / is not allowed)
     assert anon.get("/login").status_code == 200
     assert anon.get("/admin/login").status_code == 200
 
@@ -746,3 +747,11 @@ def test_robots_and_sitemap(anon, monkeypatch):
     x = anon.get("/sitemap.xml")
     assert x.mimetype == "application/xml" and b"<loc>https://road-damage-dashboard.onrender.com/</loc>" in x.data
     assert b"/admin" not in x.data
+
+
+def test_install_on_phone(anon):
+    m = anon.get("/manifest.webmanifest")
+    assert m.status_code == 200 and m.mimetype == "application/manifest+json"
+    assert m.json["start_url"] == "/" and len(m.json["icons"]) == 2
+    assert anon.get("/sw.js").status_code == 200
+    assert b'rel="manifest"' in anon.get("/").data

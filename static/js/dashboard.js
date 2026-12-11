@@ -297,6 +297,7 @@ function setLocStatus(msg, cls) { $("locStatus").textContent = msg; $("locStatus
 function showReport(on, hazard) {
   $("reportView").hidden = !on;
   $("priorityView").hidden = on;
+  document.body.classList.toggle("reporting", on);
   state.picking = on;
   $("map").classList.toggle("picking", on);
   if (!on) {
@@ -337,6 +338,26 @@ map.on("click", (e) => {
   setLocStatus(`Location set by clicking the map: ${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`, "ok");
 });
 $("btnReport").addEventListener("click", () => showReport(true));
+
+/* ---------------- phones: menu button, collapsible filters, floating Report button ---------------- */
+const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
+function toggleOpen(btn, box, open) {
+  box.classList.toggle("open", open);
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+$("btnMenu").addEventListener("click", () =>
+  toggleOpen($("btnMenu"), $("topActions"), !$("topActions").classList.contains("open")));
+$("btnFilters").addEventListener("click", () =>
+  toggleOpen($("btnFilters"), $("filtersPanel"), !$("filtersPanel").classList.contains("open")));
+$("fabReport").addEventListener("click", () => {
+  showReport(true);
+  $("reportView").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("btnReport").addEventListener("click", () => {
+  toggleOpen($("btnMenu"), $("topActions"), false);
+  if (isPhone()) $("reportView").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+window.addEventListener("resize", () => map.invalidateSize());
 $("btnCancel").addEventListener("click", () => showReport(false));
 
 function useDeviceLocation(auto) {

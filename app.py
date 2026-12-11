@@ -20,12 +20,13 @@ REST API (all JSON unless noted)
 """
 import csv
 import io
+import json
 import os
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 
-from flask import Flask, Response, abort, jsonify, render_template, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, render_template, request, send_from_directory, url_for
 
 import auth
 import database as db
@@ -173,6 +174,39 @@ def sitemap():
 @app.route("/favicon.ico")
 def favicon():
     return send_from_directory(os.path.join(BASE_DIR, "static"), "favicon.ico", max_age=604800)
+
+
+# ---------------- install on the home screen (web app manifest + service worker) ----------------
+@app.route("/manifest.webmanifest")
+def manifest():
+    data = {
+        "name": "Road Damage Dashboard - Bengaluru",
+        "short_name": "Road Damage",
+        "description": "Report potholes and road cracks with one photo; AI maps them for repair.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "portrait",
+        "background_color": "#14325c",
+        "theme_color": "#14325c",
+        "icons": [
+            {"src": url_for("static", filename="brand/icon-192.png"), "sizes": "192x192", "type": "image/png"},
+            {"src": url_for("static", filename="brand/icon-512.png"), "sizes": "512x512", "type": "image/png"},
+        ],
+    }
+    return Response(json.dumps(data), mimetype="application/manifest+json")
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Tiny service worker so phones offer "Install app". It caches nothing: every page and
+    photo still comes from the server, so logins and live data are never stale."""
+    js = ("self.addEventListener('install', () => self.skipWaiting());\n"
+          "self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\n"
+          "self.addEventListener('fetch', () => {});\n")
+    resp = Response(js, mimetype="application/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/phone")

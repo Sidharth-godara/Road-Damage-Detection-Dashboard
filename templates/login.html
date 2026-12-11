@@ -42,7 +42,7 @@
   </style>
 </head>
 <body>
-<form class="box" method="post">
+<form class="box" method="post"{% if request.path == "/" %} action="/login"{% endif %}>
   {% if role == 'official' %}
     <span class="tag">MUNICIPAL OFFICIAL</span>
     <h1>Official / Verifier login</h1>

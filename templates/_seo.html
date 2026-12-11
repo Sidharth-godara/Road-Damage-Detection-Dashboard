@@ -7,8 +7,7 @@
 {% if google_verification %}<meta name="google-site-verification" content="{{ google_verification }}">{% endif %}
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='brand/icon-192.png') }}">
-<link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apple-touch-icon.png') }}">
-<meta name="theme-color" content="#14325c">
+{% include "_pwa.html" %}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Road Damage Dashboard">
 <meta property="og:title" content="{{ _title }}">

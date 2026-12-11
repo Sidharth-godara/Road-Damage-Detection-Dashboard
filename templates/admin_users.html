@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Manage officials - Road Damage Dashboard</title>
   <link rel="icon" href="/favicon.ico" sizes="any">
+  {% include "_pwa.html" %}
   <style>
     * { box-sizing: border-box; }
     body { margin:0; font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:#f4f5f7; color:#1f2328; }
@@ -31,6 +32,24 @@
     .err { background:#fde8e8; color:#a11; }
     .ok { background:#e6f6ea; color:#17642c; }
     .hint { color:#5f6670; font-size:13px; margin:8px 0 0; }
+    code { word-break:break-all; }
+    @media (max-width: 640px) {
+      header { padding:12px 14px; }
+      main { margin:12px auto; padding:0 10px; }
+      .card { padding:14px; }
+      input, select { font-size:16px; padding:10px; }
+      button { min-height:42px; }
+      .grid { grid-template-columns:1fr; }
+      table thead { display:none; }
+      table, tbody, tr, td { display:block; width:100%; }
+      tr { border:1px solid #eceef1; border-radius:8px; padding:6px 10px; margin-bottom:10px; }
+      td { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px dashed #eceef1; }
+      td:last-child { border-bottom:0; }
+      td[data-label]::before { content:attr(data-label); flex:0 0 78px; color:#5f6670; font-size:12px; font-weight:600; }
+      td .inline { flex:1; flex-wrap:nowrap; min-width:0; }
+      td .inline input { width:auto; flex:1; min-width:0; }
+      td.act form, td.act button { width:100%; }
+    }
   </style>
 </head>
 <body>
@@ -80,12 +99,12 @@
       <tbody>
       {% for u in users %}
         <tr>
-          <td><b>{{ u.username }}</b>{% if u.username == me.username %} (you){% endif %}</td>
-          <td>{{ u.full_name or '' }}</td>
-          <td>{{ u.email or '-' }}</td>
-          <td><span class="role {{ u.role }}">{{ u.role }}</span></td>
-          <td>{{ (u.created_at or '')[:10] }}</td>
-          <td>
+          <td data-label="Username"><b>{{ u.username }}</b>{% if u.username == me.username %} (you){% endif %}</td>
+          <td data-label="Name">{{ u.full_name or '' }}</td>
+          <td data-label="E-mail">{{ u.email or '-' }}</td>
+          <td data-label="Role"><span class="role {{ u.role }}">{{ u.role }}</span></td>
+          <td data-label="Created">{{ (u.created_at or '')[:10] }}</td>
+          <td data-label="Password">
             <form method="post" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="action" value="reset">
@@ -94,7 +113,7 @@
               <button type="submit">Set</button>
             </form>
           </td>
-          <td>
+          <td class="act">
             {% if u.username != me.username %}
             <form method="post" onsubmit="return confirm('Remove {{ u.username }}? They will be logged out.');">
               <input type="hidden" name="csrf" value="{{ csrf }}">

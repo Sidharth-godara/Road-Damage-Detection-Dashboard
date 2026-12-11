@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Road Damage Detection & Mapping Dashboard - Bengaluru</title>
   <link rel="icon" href="/favicon.ico" sizes="any">
+  {% include "_pwa.html" %}
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -16,7 +17,8 @@
     <p class="sub">AI-Powered Mobile Urban Intelligence Platform &middot; Bengaluru prototype
       {% if sample_data %}<span class="note" title="Dataset images have no GPS, so records use sample Bengaluru coordinates">&#9432; map locations are sample coordinates</span>{% endif %}</p>
   </div>
-  <div class="top-actions">
+  <button id="btnMenu" class="menu-btn" type="button" aria-label="Menu" aria-controls="topActions" aria-expanded="false">&#9776;</button>
+  <div class="top-actions" id="topActions">
     <span id="engineBadge" class="badge" title="Detection engine used for uploaded photos">detector: …</span>
     <button id="btnReport" class="btn primary">+ Report damage (upload photo)</button>
     <a id="btnCsv" class="btn" href="/api/export.csv">Export CSV</a>
@@ -39,7 +41,9 @@
 </section>
 
 <main class="layout">
-  <aside class="panel filters">
+  <aside class="panel filters" id="filtersPanel">
+    <button id="btnFilters" class="filters-toggle" type="button" aria-expanded="false" aria-controls="filtersBody">Filters &amp; map layers <span class="chev">&#9662;</span></button>
+    <div class="filters-body" id="filtersBody">
     <h2>Filters</h2>
     <label>Damage type</label>
     <div id="fType" class="checks"></div>
@@ -61,6 +65,7 @@
     <label class="inline"><input type="checkbox" id="lyrMarkers" checked> Markers</label>
     <label class="inline"><input type="checkbox" id="lyrHeat"> Heatmap (hotspots)</label>
     <label class="inline"><input type="checkbox" id="autoRefresh"> Auto-refresh every 5 s (live bus feed)</label>
+    </div>
   </aside>
 
   <section class="mapwrap">
@@ -128,6 +133,8 @@
     </table>
   </div>
 </section>
+
+<button id="fabReport" class="fab" type="button" aria-label="Report damage">&#128247; Report damage</button>
 
 <footer><a href="/privacy">Privacy policy</a> &middot; <a href="/terms#terms">Terms of use</a> &middot; Mini project prototype &middot; Flask + SQLite + Leaflet.js + OpenStreetMap &middot; Sample images are synthetic unless the Kaggle dataset is imported.</footer>
 
