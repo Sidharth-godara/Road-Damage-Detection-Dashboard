@@ -679,3 +679,14 @@ def test_google_rejects_bad_state_and_unverified_email(anon, monkeypatch):
     assert anon.get("/auth/google/callback?code=abc&state=forged").status_code == 400
     r = _google_login(anon, monkeypatch, {"sub": "g-444", "email": "x@y.com", "email_verified": False})
     assert r.status_code == 400 and anon.get("/api/me").json["user"] is None
+
+
+def test_google_redirect_uri_on_render(monkeypatch):
+    with app_module.app.test_request_context("/", base_url="http://internal:10000"):
+        monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://road-damage.onrender.com/")
+        assert auth.google_redirect_uri() == "https://road-damage.onrender.com/auth/google/callback"
+        monkeypatch.delenv("RENDER_EXTERNAL_URL")
+        monkeypatch.setenv("RDD_ONLINE", "1")
+        assert auth.google_redirect_uri() == "https://internal:10000/auth/google/callback"
+        monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://x.example/auth/google/callback")
+        assert auth.google_redirect_uri() == "https://x.example/auth/google/callback"

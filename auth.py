@@ -373,6 +373,20 @@ def _http_json(url, data=None, headers=None):
         return json.loads(r.read().decode("utf-8"))
 
 
+def google_redirect_uri():
+    """The address Google sends people back to. It must match "Authorized redirect URIs" in Google Cloud exactly.
+    GOOGLE_REDIRECT_URI wins; on Render, RENDER_EXTERNAL_URL (set by Render) gives the public https address."""
+    if os.environ.get("GOOGLE_REDIRECT_URI"):
+        return os.environ["GOOGLE_REDIRECT_URI"].strip()
+    base = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if base:
+        return base + "/auth/google/callback"
+    uri = url_for("auth.google_callback", _external=True)
+    if is_online() and uri.startswith("http://"):
+        uri = "https://" + uri[len("http://"):]  # public sites are always https
+    return uri
+
+
 def google_exchange(code, redirect_uri, verifier):
     """Swap the one-time code for the user's Google profile (sub, email, email_verified, name)."""
     tok = _http_json(GOOGLE_TOKEN_URL, data={
@@ -431,7 +445,7 @@ def google_start():
     session["g_state"], session["g_verifier"] = state, verifier
     session["g_next"] = _safe_next()
     params = {"client_id": os.environ["GOOGLE_CLIENT_ID"], "response_type": "code", "scope": "openid email profile",
-              "redirect_uri": url_for("auth.google_callback", _external=True), "state": state,
+              "redirect_uri": google_redirect_uri(), "state": state,
               "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"}
     return redirect(GOOGLE_AUTH_URL + "?" + urllib.parse.urlencode(params))
 
@@ -449,7 +463,7 @@ def google_callback():
     if not state or not hmac.compare_digest(state, request.args.get("state", "")):
         return fail("Google sign-in expired. Please try again.")
     try:
-        info = google_exchange(request.args.get("code", ""), url_for("auth.google_callback", _external=True), verifier)
+        info = google_exchange(request.args.get("code", ""), google_redirect_uri(), verifier)
     except Exception:
         return fail("Could not reach Google. Please try again.")
     user, error = google_user(info)
@@ -586,7 +600,7 @@ def _valid_username(u):
 def _users_page(error=None, notice=None, status=200):
     return render_template("admin_users.html", users=list_users(), me=current_user(), error=error, notice=notice,
                            csrf=_csrf_token(), env_admin=os.environ.get("RDD_ADMIN_USERNAME", "").strip().lower(),
-                           min_len=MIN_ADMIN_PASSWORD), status
+                           min_len=MIN_ADMIN_PASSWORD, google_redirect=google_redirect_uri()), status
 
 
 @bp.route("/admin/users", methods=["GET", "POST"])

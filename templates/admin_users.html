@@ -92,6 +92,7 @@
       {% endfor %}
       </tbody>
     </table>
+    <p class="hint">Google sign-in redirect URI (copy this exactly into Google Cloud → Clients → Authorized redirect URIs): <code>{{ google_redirect }}</code></p>
     {% if env_admin %}<p class="hint">Note: your account <b>{{ env_admin }}</b> comes from the server settings (RDD_ADMIN_USERNAME). If you change its password here, it goes back to the password in the settings the next time the server restarts. To change it for good, edit RDD_ADMIN_PASSWORD on Render.</p>{% endif %}
   </section>
 </main>
