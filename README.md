@@ -135,6 +135,19 @@ Good to know about the free plan:
   Without the ONNX file, the online app uses the rule-based detector.
 * Supabase pauses a free project after about a week with no use. If the app shows database errors, open Supabase and click **Restore project**.
 
+### Privacy: blurred photos and the privacy page
+
+* Every uploaded photo is checked for **people's faces and vehicle number plates**, which are pixelated before the photo
+  is stored or shown. The damage detector runs on the original first, so blurring never hides damage from the AI.
+  The stored copy is a new JPEG without EXIF data (phone model, GPS), and the original file is deleted.
+  It uses OpenCV's built-in detectors (`privacy_blur.py`), so no extra download is needed. It can miss small, side-on
+  or unclear faces and plates. `RDD_BLUR=0` switches it off (not recommended online).
+* Big photos are shrunk to 2048 px on upload. On the free Render plan a 16-megapixel photo takes about 20 seconds in
+  total (detection + blur) and the app stays under about 390 MB of memory.
+* The **Privacy policy and terms of use** page is at `/privacy` (and `/terms`), linked from the login and sign-up pages
+  and the dashboard footer. Sign-up requires ticking "I agree". Set `RDD_CONTACT_EMAIL` on Render to show a contact
+  e-mail on that page (otherwise `RDD_MAIL_FROM` is shown).
+
 ### "Forgot password" e-mails (free, Brevo)
 
 Citizens can add an e-mail when they sign up, or later on **My account**. If they forget the password, **Forgot password?**

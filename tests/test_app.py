@@ -13,6 +13,7 @@ os.environ["RDD_DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["RDD_DETECTOR"] = "heuristic"
 os.environ["RDD_GEOCODE"] = "0"  # no internet calls in tests
 
+import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 import app as app_module  # noqa: E402
@@ -233,10 +234,10 @@ def test_wrong_password_and_wrong_page(anon):
 
 
 def test_register_citizen(anon):
-    r = anon.post("/register", data={"username": "ravi", "password": "secret12", "full_name": "Ravi"})
+    r = anon.post("/register", data={"agree": "1", "username": "ravi", "password": "secret12", "full_name": "Ravi"})
     assert r.status_code == 302
     assert anon.get("/api/me").json["user"] == {"username": "ravi", "role": "citizen", "name": "Ravi"}
-    assert anon.post("/register", data={"username": "ravi", "password": "secret12"}).status_code == 200  # taken
+    assert anon.post("/register", data={"agree": "1", "username": "ravi", "password": "secret12"}).status_code == 200  # taken
 
 
 def test_logout(client):
@@ -501,7 +502,7 @@ def test_main_admin_comes_from_settings(monkeypatch):
 
 
 def test_sign_up_is_always_citizen(anon):
-    anon.post("/register", data={"username": "wannabe", "password": "secret123", "role": "official"})
+    anon.post("/register", data={"agree": "1", "username": "wannabe", "password": "secret123", "role": "official"})
     assert auth.get_user("wannabe")["role"] == "citizen"
     assert anon.get("/admin/users").status_code == 403
 
@@ -515,7 +516,7 @@ def test_forgot_password_by_email(anon, monkeypatch):
     sent = []
     monkeypatch.setattr(mailer, "enabled", lambda: True)
     monkeypatch.setattr(mailer, "send", lambda to, subject, text, html=None: sent.append((to, text)) or True)
-    anon.post("/register", data={"username": "meena", "password": "first-pass", "email": "Meena@Example.com"})
+    anon.post("/register", data={"agree": "1", "username": "meena", "password": "first-pass", "email": "Meena@Example.com"})
     anon.get("/logout")
     r = anon.post("/forgot", data={"who": "meena@example.com"})
     assert r.status_code == 200 and b"we've sent it a link" in r.data
@@ -559,7 +560,7 @@ def test_expired_reset_link(anon):
 
 
 def test_account_page_email_and_password(anon):
-    anon.post("/register", data={"username": "arjun", "password": "arjun-pass"})
+    anon.post("/register", data={"agree": "1", "username": "arjun", "password": "arjun-pass"})
     anon.get("/account")
     with anon.session_transaction() as s:
         token = s["csrf"]
@@ -570,3 +571,56 @@ def test_account_page_email_and_password(anon):
     anon.post("/account", data={"csrf": token, "action": "password", "current": "arjun-pass", "password": "arjun-pass-2"})
     anon.get("/logout")
     assert anon.post("/login", data={"username": "arjun", "password": "arjun-pass-2"}).status_code == 302
+
+
+
+# ---------------- Privacy ----------------
+import privacy_blur  # noqa: E402
+
+
+def test_privacy_and_terms_pages_are_public(anon):
+    for path in ("/privacy", "/terms"):
+        r = anon.get(path)
+        assert r.status_code == 200 and b"Privacy policy" in r.data and b"Terms of use" in r.data
+    assert b"/privacy" in anon.get("/login").data and b"/privacy" in anon.get("/register").data
+
+
+def test_sign_up_needs_consent(anon):
+    r = anon.post("/register", data={"username": "noconsent", "password": "secret123"})
+    assert b"accept the privacy policy" in r.data and auth.get_user("noconsent") is None
+
+
+def test_uploaded_photo_is_blurred_and_original_removed(client, monkeypatch):
+    from PIL import Image
+    monkeypatch.setattr(privacy_blur, "find_regions", lambda img: [(100, 100, 200, 160, "plate")])
+    img, _ = make_synthetic_image("Pothole", seed=77)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    buf.seek(0)
+    before = set(os.listdir(UPLOADS))
+    r = client.post("/api/detect", data={"image": (buf, "road.png"), "latitude": "12.9911", "longitude": "77.5555"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200 and r.json["privacy_blurred"] == 1
+    new = set(os.listdir(UPLOADS)) - before
+    assert not any(f.endswith(".png") for f in new)            # the original upload is gone
+    ev = client.get(f"/api/detections/{r.json['saved'][0]['id']}").json
+    assert ev["image_path"].endswith(".jpg")
+    stored = Image.open(os.path.join(ROOT, "static", ev["image_path"]))
+    assert not stored.getexif()                                  # no EXIF kept
+    patch = np.asarray(stored.crop((110, 110, 190, 150)).convert("L"), dtype=float)
+    orig = np.asarray(img.crop((110, 110, 190, 150)).convert("L"), dtype=float)
+    assert patch.std() < orig.std() or not np.allclose(patch, orig)  # the region was changed
+
+
+def test_blur_pixelates_region():
+    from PIL import Image
+    im = Image.effect_noise((300, 200), 80).convert("RGB")
+    privacy_blur_find = privacy_blur.find_regions
+    try:
+        privacy_blur.find_regions = lambda img: [(50, 50, 150, 120, "face")]
+        out, n = privacy_blur.blur(im)
+    finally:
+        privacy_blur.find_regions = privacy_blur_find
+    a = np.asarray(out.crop((60, 60, 140, 110)).convert("L"), dtype=float)
+    b = np.asarray(im.crop((60, 60, 140, 110)).convert("L"), dtype=float)
+    assert n == 1 and a.std() < b.std() / 3

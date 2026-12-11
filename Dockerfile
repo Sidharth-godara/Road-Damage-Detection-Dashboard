@@ -33,7 +33,8 @@ RUN mkdir -p static/uploads && chown -R user:user /app
 USER user
 
 # RDD_ONLINE=1: login cookies for https, no demo accounts, no fake sample data
-ENV PORT=7860 PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/Ultralytics RDD_ONLINE=1
+# MALLOC_ARENA_MAX=2: stops memory from growing with many threads (important on 512 MB plans)
+ENV PORT=7860 PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/Ultralytics RDD_ONLINE=1 MALLOC_ARENA_MAX=2
 EXPOSE 7860
 # 1 worker (keeps memory low), several threads for many visitors
 CMD ["sh", "-c", "gunicorn app:app --bind 0.0.0.0:${PORT} --workers 1 --threads 8 --timeout 180"]

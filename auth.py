@@ -336,6 +336,8 @@ def register():
             error = "Username: 3-30 letters/numbers."
         elif len(password) < 8:
             error = "Password must be at least 8 characters."
+        elif not request.form.get("agree"):
+            error = "Please accept the privacy policy and terms to create an account."
         elif email and not valid_email(email):
             error = "That e-mail address doesn't look right."
         elif get_user(username):
@@ -526,6 +528,14 @@ def manage_users():
         delete_user(username)
         return _users_page(notice=f"Removed '{username}'.")
     return _users_page(error="Unknown action.", status=400)
+
+
+@bp.route("/privacy")
+@bp.route("/terms")
+def legal():
+    """Privacy policy and terms of use (public page)."""
+    contact = (os.environ.get("RDD_CONTACT_EMAIL") or os.environ.get("RDD_MAIL_FROM") or "").strip()
+    return render_template("legal.html", contact=contact)
 
 
 @bp.route("/logout")

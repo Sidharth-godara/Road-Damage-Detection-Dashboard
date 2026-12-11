@@ -136,6 +136,14 @@ _onnx = None
 _onnx_error = None
 
 
+def _release_memory():
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)  # give freed memory back to the system (Linux)
+    except Exception:
+        pass
+
+
 class _OnnxYolo:
     """Runs a YOLOv8/YOLO11 ONNX export with the same pre/post-processing as ultralytics' predict()."""
 
@@ -144,6 +152,9 @@ class _OnnxYolo:
         import onnxruntime as ort
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 2  # free hosts have a fraction of one CPU
+        # Free hosts have 512 MB: don't keep a growing memory pool between photos of different sizes
+        opts.enable_cpu_mem_arena = False
+        opts.enable_mem_pattern = False
         self.session = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
         meta = self.session.get_modelmeta().custom_metadata_map
         self.names = {int(k): v for k, v in ast.literal_eval(meta.get("names", "{}")).items()}
@@ -201,6 +212,7 @@ class _OnnxYolo:
         x = (lb.transpose(2, 0, 1)[None].astype(np.float32) / 255.0)
         with self.lock:
             out = self.session.run(None, {self.input_name: np.ascontiguousarray(x)})[0][0]
+            _release_memory()
         if self.end2end:  # (N, 6): x0, y0, x1, y1, score, class - NMS already done in the model
             out = out[out[:, 4] > conf][:max_det]
             boxes, scores, cls = out[:, :4].copy(), out[:, 4], out[:, 5].astype(int)
@@ -426,10 +438,18 @@ def engine_info():
             "reason": "; ".join(e for e in (_yolo_error, _onnx_error) if e) or "heuristic mode selected"}
 
 
-def load_image(path_or_file):
+MAX_SIDE = 2048  # bigger photos are shrunk on load: YOLO works at 640 px anyway, and it saves memory
+
+
+def load_image(path_or_file, max_side=MAX_SIDE):
     img = Image.open(path_or_file)
+    if img.format == "JPEG":
+        img.draft("RGB", (max_side, max_side))  # decode a 12-48 MP phone photo at a smaller size directly
     img = ImageOps.exif_transpose(img)  # respect phone rotation
-    return img.convert("RGB")
+    img = img.convert("RGB")
+    if max(img.size) > max_side:
+        img.thumbnail((max_side, max_side), Image.LANCZOS)
+    return img
 
 
 def detect(img):

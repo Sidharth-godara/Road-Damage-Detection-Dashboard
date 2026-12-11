@@ -30,6 +30,7 @@ from flask import Flask, Response, abort, jsonify, render_template, request, sen
 import auth
 import database as db
 import detector
+import privacy_blur
 import storage
 from priority import add_priority
 from sample_data import ensure_sample_data, sample_data_enabled
@@ -303,7 +304,15 @@ def detect_upload():
             location_source = request.form.get("location_source") or "picked on map"
         except (KeyError, ValueError):
             gps = None
-    result = detector.detect(img)
+    result = detector.detect(img)  # the detector sees the original photo
+    # Privacy: from here on only a copy with faces and number plates blurred is kept, saved as a new
+    # JPEG without the photo's EXIF data (GPS, phone model). The original file is deleted.
+    img, result["privacy_blurred"] = privacy_blur.blur(img)
+    photo_rel = f"uploads/{stem}.jpg"
+    photo_path = os.path.join(BASE_DIR, "static", photo_rel)
+    img.save(photo_path, "JPEG", quality=90)
+    if os.path.abspath(raw_path) != os.path.abspath(photo_path):
+        os.remove(raw_path)
     ann_rel = f"uploads/{stem}_annotated.jpg"
     detector.annotate(img, result["detections"], os.path.join(BASE_DIR, "static", ann_rel))
 
@@ -316,7 +325,7 @@ def detect_upload():
             ev, merged = db.insert_event({
                 "image_name": f.filename, "latitude": gps[0], "longitude": gps[1],
                 "damage_type": d["damage_type"], "severity": d["severity"], "confidence": d["confidence"],
-                "image_path": f"uploads/{stem}{ext}", "annotated_path": ann_rel,
+                "image_path": photo_rel, "annotated_path": ann_rel,
                 "data_source": "upload", "notes": f"Detected by {result['engine_label']} ({location_source})",
             })
             saved.append({"id": ev["id"], "merged_with_existing": merged})
@@ -327,13 +336,13 @@ def detect_upload():
         # hazard within VERIFY_RADIUS_M is marked Repaired and leaves the map (kept in history).
         method = f"AI photo verification - {result['engine_label']}: no damage found"
         for h in db.open_hazards_near(gps[0], gps[1]):
-            db.mark_repaired(h["id"], f"uploads/{stem}{ext}", method)
+            db.mark_repaired(h["id"], photo_rel, method)
             auto_repaired.append({"id": h["id"], "damage_type": h["damage_type"],
                                   "area": h["area"], "distance_m": h["distance_m"]})
     result["auto_repaired"] = auto_repaired
     result["verify_radius_m"] = db.VERIFY_RADIUS_M
     try:
-        storage.save(f"uploads/{stem}{ext}")
+        storage.save(photo_rel)
         storage.save(ann_rel)
     except Exception as exc:  # keep the record; the photo stays on this server's disk for now
         app.logger.error("photo upload to %s failed: %s", storage.label(), exc)

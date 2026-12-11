@@ -416,6 +416,7 @@ $("reportForm").addEventListener("submit", async (ev) => {
     if (r.engine === "heuristic") html += `<p class="hint">&#9888; This result is from the rule-based demo detector, which is often wrong on
       real photos. If the type is wrong, correct it in the marker's popup. For real AI detection, train the YOLO model
       (notebooks/train_on_colab.ipynb, README section 6).</p>`;
+    if (r.privacy_blurred) html += `<p class="hint">&#128274; ${r.privacy_blurred} face(s) or number plate(s) were blurred for privacy before saving.</p>`;
     html += `<a href="${r.annotated_image}" target="_blank" rel="noopener"><img src="${r.annotated_image}?t=${Date.now()}" alt="annotated result"></a>`;
     $("reportResult").innerHTML = html;
     await refresh();

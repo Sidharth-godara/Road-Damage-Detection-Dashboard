@@ -5,4 +5,4 @@ psycopg-pool>=3.2
 boto3>=1.28
 # Runs the YOLO model exported to ONNX (scripts/export_onnx.py) without PyTorch
 onnxruntime>=1.17
-opencv-python-headless>=4.8
+opencv-python-headless>=4.8,<5   # 4.x includes the face / number-plate detectors used for privacy blurring

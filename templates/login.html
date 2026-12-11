@@ -55,6 +55,12 @@
   <label for="password">Password</label>
   <input id="password" name="password" type="password" autocomplete="{{ 'new-password' if role == 'register' else 'current-password' }}" required>
 
+  {% if role == 'register' %}
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;color:#1f2328">
+      <input type="checkbox" name="agree" value="1" required style="width:auto;margin-top:3px">
+      <span>I agree to the <a href="/privacy" target="_blank">privacy policy</a> and <a href="/terms#terms" target="_blank">terms of use</a>.</span>
+    </label>
+  {% endif %}
   <button type="submit">{% if role == 'register' %}Sign up{% else %}Log in{% endif %}</button>
 
   <div class="links">
@@ -67,6 +73,7 @@
       New here? <a href="/register">Create an account</a> &middot; <a href="/admin/login">Official login</a>
     {% endif %}
   </div>
+  <div class="links" style="margin-top:10px;font-size:12px"><a href="/privacy">Privacy policy</a> &middot; <a href="/terms#terms">Terms of use</a></div>
   {% if demo_users and role == 'official' %}<div class="demo">Demo account: <b>admin</b> / <b>admin123</b></div>
   {% elif demo_users and role == 'citizen' %}<div class="demo">Demo account: <b>citizen</b> / <b>citizen123</b></div>{% endif %}
 </form>

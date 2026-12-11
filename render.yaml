@@ -34,3 +34,5 @@ services:
         sync: false
       - key: RDD_MAIL_FROM
         sync: false
+      - key: RDD_CONTACT_EMAIL
+        sync: false
