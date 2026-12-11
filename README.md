@@ -148,6 +148,21 @@ Good to know about the free plan:
   and the dashboard footer. Sign-up requires ticking "I agree". Set `RDD_CONTACT_EMAIL` on Render to show a contact
   e-mail on that page (otherwise `RDD_MAIL_FROM` is shown).
 
+### "Continue with Google" (citizens)
+
+Citizens can sign up or log in with their Google account. They always get a **citizen** account; a Google account whose
+e-mail belongs to an official is refused (officials log in with their password). If a citizen already registered with the
+same e-mail, Google logs in to that account. The button is hidden until both settings below are set.
+
+1. Open <https://console.cloud.google.com>, create a project (e.g. `road-damage-dashboard`).
+2. **APIs & Services → OAuth consent screen** (or **Google Auth Platform → Branding**): choose **External**, fill in the
+   app name, your e-mail, and add your privacy page `https://<your-app>.onrender.com/privacy`. Then **Audience → Publish app**
+   so anyone can use it (only basic e-mail and profile are requested, so no Google review is needed).
+3. **Clients → Create client** (or **Credentials → Create credentials → OAuth client ID**): type **Web application**.
+   Under **Authorized redirect URIs** add exactly `https://<your-app>.onrender.com/auth/google/callback`. Click **Create**.
+4. Copy the **Client ID** and **Client secret** into Render → **Environment** as `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET` → **Save, rebuild and deploy**.
+
 ### "Forgot password" e-mails (free, Brevo)
 
 Citizens can add an e-mail when they sign up, or later on **My account**. If they forget the password, **Forgot password?**

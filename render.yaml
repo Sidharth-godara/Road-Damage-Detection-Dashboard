@@ -36,3 +36,7 @@ services:
         sync: false
       - key: RDD_CONTACT_EMAIL
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

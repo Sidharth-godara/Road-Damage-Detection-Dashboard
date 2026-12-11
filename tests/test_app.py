@@ -624,3 +624,58 @@ def test_blur_pixelates_region():
     a = np.asarray(out.crop((60, 60, 140, 110)).convert("L"), dtype=float)
     b = np.asarray(im.crop((60, 60, 140, 110)).convert("L"), dtype=float)
     assert n == 1 and a.std() < b.std() / 3
+
+
+# ---------------- Sign in with Google ----------------
+def _google_login(c, monkeypatch, info):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csecret")
+    monkeypatch.setattr(auth, "google_exchange", lambda code, redirect_uri, verifier: info)
+    r = c.get("/auth/google")
+    assert r.status_code == 302 and r.location.startswith("https://accounts.google.com/")
+    state = r.location.split("state=")[1].split("&")[0]
+    return c.get(f"/auth/google/callback?code=abc&state={state}")
+
+
+def test_google_button_hidden_without_keys(anon, monkeypatch):
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    assert b"Continue with Google" not in anon.get("/login").data
+    assert anon.get("/auth/google").status_code == 302
+
+
+def test_google_creates_citizen(anon, monkeypatch):
+    r = _google_login(anon, monkeypatch, {"sub": "g-111", "email": "priya.k@gmail.com", "email_verified": True,
+                                          "name": "Priya K"})
+    assert r.status_code == 302
+    me = anon.get("/api/me").json["user"]
+    assert me["role"] == "citizen" and me["name"] == "Priya K"
+    assert auth.get_user(me["username"])["email"] == "priya.k@gmail.com"
+    assert b"Continue with Google" in anon.get("/logout", follow_redirects=True).data
+    # the same Google account logs in to the same citizen next time
+    _google_login(anon, monkeypatch, {"sub": "g-111", "email": "priya.k@gmail.com", "email_verified": True})
+    assert anon.get("/api/me").json["user"]["username"] == me["username"]
+
+
+def test_google_links_existing_citizen_by_email(anon, monkeypatch):
+    anon.post("/register", data={"agree": "1", "username": "kiran", "password": "kiran-pass", "email": "kiran@x.com"})
+    anon.get("/logout")
+    _google_login(anon, monkeypatch, {"sub": "g-222", "email": "Kiran@X.com", "email_verified": True})
+    assert anon.get("/api/me").json["user"]["username"] == "kiran"
+
+
+def test_google_never_logs_in_officials(anon, monkeypatch):
+    auth.set_email("admin", "boss@x.com")
+    try:
+        r = _google_login(anon, monkeypatch, {"sub": "g-333", "email": "boss@x.com", "email_verified": True})
+        assert r.status_code == 400 and anon.get("/api/me").json["user"] is None
+    finally:
+        auth.set_email("admin", None)
+
+
+def test_google_rejects_bad_state_and_unverified_email(anon, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "csecret")
+    anon.get("/auth/google")
+    assert anon.get("/auth/google/callback?code=abc&state=forged").status_code == 400
+    r = _google_login(anon, monkeypatch, {"sub": "g-444", "email": "x@y.com", "email_verified": False})
+    assert r.status_code == 400 and anon.get("/api/me").json["user"] is None

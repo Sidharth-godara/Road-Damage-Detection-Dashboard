@@ -93,7 +93,7 @@ MIN_ADMIN_PASSWORD = 10
 
 
 # Columns added later (password reset by e-mail); added automatically to an older database.
-USER_COLUMNS = {"email": "TEXT", "reset_hash": "TEXT", "reset_expires": "TEXT"}
+USER_COLUMNS = {"email": "TEXT", "reset_hash": "TEXT", "reset_expires": "TEXT", "google_sub": "TEXT"}
 RESET_MINUTES = 30
 
 
@@ -350,6 +350,115 @@ def register():
             session.update(username=username, role="citizen", name=full_name or username)
             return redirect("/")
     return render_template("login.html", role="register", error=error, next="")
+
+
+# ---------------- Sign in with Google (citizens only) ----------------
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+
+def google_enabled():
+    """The Google button shows only when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set."""
+    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
+
+
+def _http_json(url, data=None, headers=None):
+    import json
+    import urllib.parse
+    import urllib.request
+    body = urllib.parse.urlencode(data).encode() if data else None
+    req = urllib.request.Request(url, data=body, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def google_exchange(code, redirect_uri, verifier):
+    """Swap the one-time code for the user's Google profile (sub, email, email_verified, name)."""
+    tok = _http_json(GOOGLE_TOKEN_URL, data={
+        "code": code, "client_id": os.environ["GOOGLE_CLIENT_ID"],
+        "client_secret": os.environ["GOOGLE_CLIENT_SECRET"], "redirect_uri": redirect_uri,
+        "grant_type": "authorization_code", "code_verifier": verifier})
+    return _http_json(GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {tok['access_token']}"})
+
+
+def _unique_username(email):
+    base = re.sub(r"[^a-z0-9_.]", "", email.split("@")[0].lower())[:24] or "citizen"
+    if len(base) < 3:
+        base = (base + "user")[:24]
+    name, n = base, 1
+    while get_user(name):
+        n += 1
+        name = f"{base}{n}"
+    return name
+
+
+def google_user(info):
+    """Find or create the citizen account for a Google profile. Returns (user row, error)."""
+    sub = str(info.get("sub", ""))
+    email = (info.get("email") or "").strip().lower()
+    if not sub or not email or not info.get("email_verified"):
+        return None, "Your Google account has no verified e-mail address."
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE google_sub = ?", (sub,)).fetchone()
+        if not row:
+            row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ? ORDER BY id", (email,)).fetchone()
+    user = dict(row) if row else None
+    if user and user["role"] != "citizen":
+        # official accounts never log in through Google: they use their password at /admin/login
+        return None, "This e-mail belongs to an official account. Officials log in with their password."
+    if user:
+        with db.get_conn() as conn:
+            conn.execute("UPDATE users SET google_sub = ?, email = COALESCE(email, ?) WHERE username = ?",
+                         (sub, email, user["username"]))
+        return get_user(user["username"]), None
+    username = _unique_username(email)
+    create_user(username, secrets.token_urlsafe(32), (info.get("name") or username)[:60], role="citizen", email=email)
+    with db.get_conn() as conn:
+        conn.execute("UPDATE users SET google_sub = ? WHERE username = ?", (sub, username))
+    return get_user(username), None
+
+
+@bp.route("/auth/google")
+def google_start():
+    if not google_enabled():
+        return redirect(url_for("auth.login"))
+    import base64
+    import urllib.parse
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    session["g_state"], session["g_verifier"] = state, verifier
+    session["g_next"] = _safe_next()
+    params = {"client_id": os.environ["GOOGLE_CLIENT_ID"], "response_type": "code", "scope": "openid email profile",
+              "redirect_uri": url_for("auth.google_callback", _external=True), "state": state,
+              "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"}
+    return redirect(GOOGLE_AUTH_URL + "?" + urllib.parse.urlencode(params))
+
+
+@bp.route("/auth/google/callback")
+def google_callback():
+    state, verifier = session.pop("g_state", None), session.pop("g_verifier", None)
+    nxt = session.pop("g_next", "/")
+    def fail(msg):
+        return render_template("login.html", role="citizen", error=msg, next=nxt), 400
+    if not google_enabled():
+        return redirect(url_for("auth.login"))
+    if request.args.get("error"):
+        return fail("Google sign-in was cancelled.")
+    if not state or not hmac.compare_digest(state, request.args.get("state", "")):
+        return fail("Google sign-in expired. Please try again.")
+    try:
+        info = google_exchange(request.args.get("code", ""), url_for("auth.google_callback", _external=True), verifier)
+    except Exception:
+        return fail("Could not reach Google. Please try again.")
+    user, error = google_user(info)
+    if error:
+        return fail(error)
+    session.clear()
+    session.permanent = True
+    session.update(username=user["username"], role="citizen", name=user["full_name"] or user["username"])
+    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
 
 
 # ---------------- Forgot password (citizens, by e-mail) ----------------
