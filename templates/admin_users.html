@@ -57,6 +57,21 @@
   </section>
 
   <section class="card">
+    <h2>Password reset e-mails</h2>
+    {% if mail_on %}
+      <p class="hint" style="margin:0 0 10px">Set up. Sent from <b>{{ mail_from }}</b> through Brevo. Send yourself a test to check it works:</p>
+      <form method="post" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="testmail">
+        <input name="email" type="email" placeholder="your e-mail" required style="width:240px">
+        <button type="submit">Send test e-mail</button>
+      </form>
+    {% else %}
+      <p class="hint" style="margin:0">Not set up yet: add <b>BREVO_API_KEY</b> and <b>RDD_MAIL_FROM</b> in Render → Environment
+        (README: "Forgot password" e-mails). Until then, set new passwords for citizens below.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
     <h2>Accounts ({{ users|length }})</h2>
     <p class="hint" style="margin:0 0 10px">A citizen who forgot the password and has no e-mail on the account: type a new password next to their name, click <b>Set</b>, and tell them the new password.</p>
     <table>

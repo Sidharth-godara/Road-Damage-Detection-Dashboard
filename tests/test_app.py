@@ -690,3 +690,32 @@ def test_google_redirect_uri_on_render(monkeypatch):
         assert auth.google_redirect_uri() == "https://internal:10000/auth/google/callback"
         monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://x.example/auth/google/callback")
         assert auth.google_redirect_uri() == "https://x.example/auth/google/callback"
+
+
+def test_admin_test_email(client, monkeypatch):
+    client.get("/admin/users")
+    token = _csrf(client)
+    monkeypatch.setattr(mailer, "enabled", lambda: False)
+    r = client.post("/admin/users", data={"csrf": token, "action": "testmail", "email": "me@x.com"})
+    assert r.status_code == 400 and b"not set up" in r.data
+    sent = []
+    monkeypatch.setattr(mailer, "enabled", lambda: True)
+    monkeypatch.setattr(mailer, "send", lambda to, subject, text, html=None: sent.append(to) or True)
+    r = client.post("/admin/users", data={"csrf": token, "action": "testmail", "email": "me@x.com"})
+    assert r.status_code == 200 and sent == ["me@x.com"] and b"Test e-mail sent" in r.data
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: False)
+    monkeypatch.setattr(mailer, "last_error", "Brevo said 401: Key not found")
+    r = client.post("/admin/users", data={"csrf": token, "action": "testmail", "email": "me@x.com"})
+    assert r.status_code == 502 and b"Key not found" in r.data
+
+
+def test_forgot_accepts_email_address(anon, monkeypatch):
+    auth.reset_limits()
+    sent = []
+    monkeypatch.setattr(mailer, "enabled", lambda: True)
+    monkeypatch.setattr(mailer, "send", lambda to, subject, text, html=None: sent.append(to) or True)
+    _google_login(anon, monkeypatch, {"sub": "g-555", "email": "neha@gmail.com", "email_verified": True})
+    anon.get("/logout")
+    anon.post("/forgot", data={"who": "NEHA@gmail.com"})
+    assert sent == ["neha@gmail.com"]  # Google accounts have their e-mail stored
+    auth.reset_limits()

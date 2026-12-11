@@ -600,7 +600,8 @@ def _valid_username(u):
 def _users_page(error=None, notice=None, status=200):
     return render_template("admin_users.html", users=list_users(), me=current_user(), error=error, notice=notice,
                            csrf=_csrf_token(), env_admin=os.environ.get("RDD_ADMIN_USERNAME", "").strip().lower(),
-                           min_len=MIN_ADMIN_PASSWORD, google_redirect=google_redirect_uri()), status
+                           min_len=MIN_ADMIN_PASSWORD, google_redirect=google_redirect_uri(),
+                           mail_on=mailer.enabled(), mail_from=os.environ.get("RDD_MAIL_FROM", "")), status
 
 
 @bp.route("/admin/users", methods=["GET", "POST"])
@@ -620,6 +621,19 @@ def manage_users():
     username = request.form.get("username", "").strip().lower()
     password = request.form.get("password", "")
     me = session["username"]
+    if action == "testmail":
+        to = request.form.get("email", "").strip().lower()
+        if not mailer.enabled():
+            return _users_page(error="E-mail is not set up: add BREVO_API_KEY and RDD_MAIL_FROM in Render → Environment.",
+                               status=400)
+        if not valid_email(to):
+            return _users_page(error="Enter a valid e-mail address for the test.", status=400)
+        ok = mailer.send(to, "Test e-mail - Road Damage Dashboard",
+                         "This is a test from your Road Damage Dashboard. Password reset e-mails will work.")
+        if ok:
+            return _users_page(notice=f"Test e-mail sent to {to}. Check the inbox (and the spam folder).")
+        return _users_page(error=f"The test e-mail failed: {mailer.last_error}", status=502)
+
     if action == "add":
         full_name = request.form.get("full_name", "").strip()[:60]
         role = request.form.get("role", "official")

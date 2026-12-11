@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 
 API_URL = "https://api.brevo.com/v3/smtp/email"
+last_error = ""  # reason of the last failed send, shown on the admin page
 
 
 def enabled():
@@ -37,9 +38,18 @@ def send(to_email, subject, text, html=None):
         body["htmlContent"] = html
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode("utf-8"), method="POST", headers={
         "api-key": os.environ["BREVO_API_KEY"], "content-type": "application/json", "accept": "application/json"})
+    global last_error
+    last_error = ""
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return 200 <= r.status < 300
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("message", "")
+        except Exception:
+            detail = ""
+        last_error = f"Brevo said {exc.code}: {detail or exc.reason}"
     except (urllib.error.URLError, OSError) as exc:
-        print(f"  e-mail to {to_email} failed: {exc}")
-        return False
+        last_error = f"could not reach Brevo: {exc}"
+    print(f"  e-mail to {to_email} failed: {last_error}")
+    return False
