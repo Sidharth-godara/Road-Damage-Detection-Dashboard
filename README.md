@@ -148,6 +148,17 @@ Good to know about the free plan:
   and the dashboard footer. Sign-up requires ticking "I agree". Set `RDD_CONTACT_EMAIL` on Render to show a contact
   e-mail on that page (otherwise `RDD_MAIL_FROM` is shown).
 
+### Showing up in Google search
+
+Visitors who are not logged in see a public home page about the project (`/`), which Google can index. Every page has a
+title, description, icon and a preview image (`static/brand/og-image.png`) for Google, WhatsApp and LinkedIn links.
+`/robots.txt` lets Google read the public pages and blocks the dashboard, admin pages, photos and the API; `/sitemap.xml`
+lists the public pages.
+
+To add the site to Google: open <https://search.google.com/search-console>, choose **URL prefix**, enter your Render
+address, pick **HTML tag**, copy only the `content="..."` value into Render as `GOOGLE_SITE_VERIFICATION`, redeploy, then
+click **Verify**. Then submit `sitemap.xml` under **Sitemaps** and use **URL inspection → Request indexing** for the home page.
+
 ### "Continue with Google" (citizens)
 
 Citizens can sign up or log in with their Google account. They always get a **citizen** account; a Google account whose

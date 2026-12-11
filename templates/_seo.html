@@ -1,0 +1,24 @@
+{# Shared <head> tags for search engines and link previews. Set page_title / page_desc before including. #}
+{% set _title = page_title or "Road Damage Detection & Mapping - Bengaluru" %}
+{% set _desc = page_desc or "Report potholes and road cracks in Bengaluru with one photo. AI detects the damage, maps it live and ranks repairs for municipal officials." %}
+<title>{{ _title }}</title>
+<meta name="description" content="{{ _desc }}">
+{% if noindex %}<meta name="robots" content="noindex">{% else %}<link rel="canonical" href="{{ site_url }}{{ request.path }}">{% endif %}
+{% if google_verification %}<meta name="google-site-verification" content="{{ google_verification }}">{% endif %}
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='brand/icon-192.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apple-touch-icon.png') }}">
+<meta name="theme-color" content="#14325c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Road Damage Dashboard">
+<meta property="og:title" content="{{ _title }}">
+<meta property="og:description" content="{{ _desc }}">
+<meta property="og:url" content="{{ site_url }}{{ request.path }}">
+<meta property="og:image" content="{{ site_url }}{{ url_for('static', filename='brand/og-image.png') }}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_IN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ _title }}">
+<meta name="twitter:description" content="{{ _desc }}">
+<meta name="twitter:image" content="{{ site_url }}{{ url_for('static', filename='brand/og-image.png') }}">

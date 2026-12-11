@@ -90,7 +90,8 @@ def protect_api():
 @app.context_processor
 def template_flags():
     return {"demo_users": auth.demo_users_enabled(), "sample_data": sample_data_enabled(),
-            "is_super_admin": auth.is_super_admin(), "google_login": auth.google_enabled()}
+            "is_super_admin": auth.is_super_admin(), "google_login": auth.google_enabled(),
+            "site_url": site_url(), "google_verification": os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()}
 
 
 MEDIA_PREFIXES = ("uploads/", "images/")
@@ -129,9 +130,48 @@ def _bad(msg, code=400):
 # Pages
 # --------------------------------------------------------------------------
 @app.route("/")
-@auth.login_required
 def index():
+    """Logged in: the dashboard. Visitors (and Google): a public page about the project."""
+    if auth.current_user() is None:
+        return render_template("landing.html")
     return render_template("index.html", user=auth.current_user())
+
+
+# ---------------- search engines ----------------
+def site_url():
+    """Public address of the site, e.g. https://road-damage-dashboard.onrender.com (no trailing slash)."""
+    base = (os.environ.get("RDD_SITE_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if base:
+        return base
+    root = request.url_root.rstrip("/")
+    if auth.is_online() and root.startswith("http://"):
+        root = "https://" + root[len("http://"):]
+    return root
+
+
+PUBLIC_PAGES = ["/", "/register", "/login", "/privacy"]
+
+
+@app.route("/robots.txt")
+def robots():
+    body = "\n".join(["User-agent: *", "Allow: /", "Disallow: /api/", "Disallow: /admin/", "Disallow: /media/",
+                      "Disallow: /static/uploads/", "Disallow: /account", "Disallow: /phone", "Disallow: /reset/",
+                      "Disallow: /auth/", "", f"Sitemap: {site_url()}/sitemap.xml", ""])
+    return Response(body, mimetype="text/plain")
+
+
+@app.route("/sitemap.xml")
+def sitemap():
+    urls = "".join(f"<url><loc>{site_url()}{p}</loc><changefreq>weekly</changefreq>"
+                   f"<priority>{'1.0' if p == '/' else '0.5'}</priority></url>" for p in PUBLIC_PAGES)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
+    return Response(xml, mimetype="application/xml")
+
+
+@app.route("/favicon.ico")
+def favicon():
+    return send_from_directory(os.path.join(BASE_DIR, "static"), "favicon.ico", max_age=604800)
 
 
 @app.route("/phone")

@@ -209,9 +209,11 @@ def test_exif_gps_is_used(client):
 
 # ---------------- login + phone sensor mode ----------------
 def test_pages_need_login(anon):
-    for page in ("/", "/phone"):
+    for page in ("/phone",):
         r = anon.get(page)
         assert r.status_code == 302 and "/login" in r.headers["Location"]
+    home = anon.get("/")  # visitors get the public page, not the dashboard
+    assert home.status_code == 200 and b'id="map"' not in home.data and b"Report potholes" in home.data
     assert anon.get("/login").status_code == 200
     assert anon.get("/admin/login").status_code == 200
 
@@ -719,3 +721,29 @@ def test_forgot_accepts_email_address(anon, monkeypatch):
     anon.post("/forgot", data={"who": "NEHA@gmail.com"})
     assert sent == ["neha@gmail.com"]  # Google accounts have their e-mail stored
     auth.reset_limits()
+
+
+
+# ---------------- search engines ----------------
+def test_landing_page_seo_tags(anon, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://road-damage-dashboard.onrender.com")
+    monkeypatch.setenv("GOOGLE_SITE_VERIFICATION", "abc123")
+    html = anon.get("/").data.decode()
+    assert "<title>Road Damage Detection &amp; Mapping - Report potholes in Bengaluru</title>" in html
+    assert 'name="description"' in html and 'name="google-site-verification" content="abc123"' in html
+    assert 'property="og:image" content="https://road-damage-dashboard.onrender.com/static/brand/og-image.png"' in html
+    assert '"@type": "WebApplication"' in html
+    assert anon.get("/static/brand/og-image.png").status_code == 200
+    assert anon.get("/favicon.ico").status_code == 200
+    assert 'name="robots" content="noindex"' in anon.get("/admin/login").data.decode()
+    assert 'name="robots" content="noindex"' not in anon.get("/register").data.decode()
+
+
+def test_robots_and_sitemap(anon, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://road-damage-dashboard.onrender.com")
+    r = anon.get("/robots.txt").data.decode()
+    assert "Disallow: /api/" in r and "Disallow: /admin/" in r and "Disallow: /media/" in r
+    assert "Sitemap: https://road-damage-dashboard.onrender.com/sitemap.xml" in r
+    x = anon.get("/sitemap.xml")
+    assert x.mimetype == "application/xml" and b"<loc>https://road-damage-dashboard.onrender.com/</loc>" in x.data
+    assert b"/admin" not in x.data
