@@ -212,8 +212,8 @@ def test_pages_need_login(anon):
     for page in ("/phone",):
         r = anon.get(page)
         assert r.status_code == 302 and "/login" in r.headers["Location"]
-    home = anon.get("/")  # visitors get the public page, not the dashboard
-    assert home.status_code == 200 and b'id="map"' not in home.data and b"Report potholes" in home.data
+    home = anon.get("/")  # visitors see the citizen login page, not the dashboard
+    assert home.status_code == 200 and b'id="map"' not in home.data and b"Citizen login" in home.data
     assert anon.get("/login").status_code == 200
     assert anon.get("/admin/login").status_code == 200
 
@@ -725,14 +725,13 @@ def test_forgot_accepts_email_address(anon, monkeypatch):
 
 
 # ---------------- search engines ----------------
-def test_landing_page_seo_tags(anon, monkeypatch):
+def test_home_page_seo_tags(anon, monkeypatch):
     monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://road-damage-dashboard.onrender.com")
     monkeypatch.setenv("GOOGLE_SITE_VERIFICATION", "abc123")
     html = anon.get("/").data.decode()
-    assert "<title>Road Damage Detection &amp; Mapping - Report potholes in Bengaluru</title>" in html
+    assert "<title>Citizen login - Road Damage Dashboard</title>" in html
     assert 'name="description"' in html and 'name="google-site-verification" content="abc123"' in html
     assert 'property="og:image" content="https://road-damage-dashboard.onrender.com/static/brand/og-image.png"' in html
-    assert '"@type": "WebApplication"' in html
     assert anon.get("/static/brand/og-image.png").status_code == 200
     assert anon.get("/favicon.ico").status_code == 200
     assert 'name="robots" content="noindex"' in anon.get("/admin/login").data.decode()

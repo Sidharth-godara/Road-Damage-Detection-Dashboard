@@ -131,9 +131,10 @@ def _bad(msg, code=400):
 # --------------------------------------------------------------------------
 @app.route("/")
 def index():
-    """Logged in: the dashboard. Visitors (and Google): a public page about the project."""
+    """Logged in: the dashboard. Visitors (and Google): the citizen login page, shown here directly
+    (not a redirect) so search engines and the Search Console verification tag see it at the site's address."""
     if auth.current_user() is None:
-        return render_template("landing.html")
+        return render_template("login.html", role="citizen", error=None, next="")
     return render_template("index.html", user=auth.current_user())
 
 
@@ -149,7 +150,7 @@ def site_url():
     return root
 
 
-PUBLIC_PAGES = ["/", "/register", "/login", "/privacy"]
+PUBLIC_PAGES = ["/", "/register", "/privacy"]
 
 
 @app.route("/robots.txt")

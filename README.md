@@ -150,7 +150,7 @@ Good to know about the free plan:
 
 ### Showing up in Google search
 
-Visitors who are not logged in see a public home page about the project (`/`), which Google can index. Every page has a
+Visitors who are not logged in see the citizen login page at `/`, which Google can index. Every public page has a
 title, description, icon and a preview image (`static/brand/og-image.png`) for Google, WhatsApp and LinkedIn links.
 `/robots.txt` lets Google read the public pages and blocks the dashboard, admin pages, photos and the API; `/sitemap.xml`
 lists the public pages.
