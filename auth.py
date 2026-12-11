@@ -500,18 +500,34 @@ def forgot():
         else:
             hit("forgot")
             user = _find_citizen(who)
-            if user and user.get("email") and mailer.enabled():
+            # The page shows the same answer either way (so nobody can test which e-mails have accounts),
+            # but the server log (Render -> Logs) says what happened, to help the administrator.
+            if not user:
+                other = None
+                with db.get_conn() as conn:
+                    other = conn.execute("SELECT role FROM users WHERE username = ? OR LOWER(email) = ?",
+                                         (who, who)).fetchone()
+                print(f"[forgot] '{who}': " + ("belongs to an official account - officials don't get reset e-mails"
+                                               if other else "no citizen account has this username or e-mail"))
+            elif not user.get("email"):
+                print(f"[forgot] '{who}': account '{user['username']}' has no e-mail saved")
+            elif not mailer.enabled():
+                print("[forgot] e-mail is not set up (BREVO_API_KEY / RDD_MAIL_FROM missing)")
+            else:
                 token = secrets.token_urlsafe(32)
                 expires = (datetime.now() + timedelta(minutes=RESET_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
                 with db.get_conn() as conn:
                     conn.execute("UPDATE users SET reset_hash = ?, reset_expires = ? WHERE username = ?",
                                  (_hash_token(token), expires, user["username"]))
-                link = url_for("auth.reset", token=token, _external=True)
-                mailer.send(user["email"], "Reset your password - Road Damage Dashboard",
-                            f"Hello {user['full_name'] or user['username']},\n\n"
-                            f"Open this link to choose a new password for '{user['username']}':\n{link}\n\n"
-                            f"The link works once and expires in {RESET_MINUTES} minutes. "
-                            "If you didn't ask for this, ignore this e-mail.")
+                base = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+                link = base + url_for("auth.reset", token=token) if base else url_for("auth.reset", token=token,
+                                                                                      _external=True)
+                ok = mailer.send(user["email"], "Reset your password - Road Damage Dashboard",
+                                 f"Hello {user['full_name'] or user['username']},\n\n"
+                                 f"Open this link to choose a new password for '{user['username']}':\n{link}\n\n"
+                                 f"The link works once and expires in {RESET_MINUTES} minutes. "
+                                 "If you didn't ask for this, ignore this e-mail.")
+                print(f"[forgot] reset e-mail for '{user['username']}': " + ("sent" if ok else f"FAILED - {mailer.last_error}"))
             sent = True  # same answer whether or not the account exists
     return render_template("forgot.html", mode="forgot", sent=sent, error=error, mail_on=mailer.enabled())
 
