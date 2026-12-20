@@ -191,6 +191,78 @@ def test_ai_verifies_repair_with_clean_photo(client):
     assert ev["id"] in [e["id"] for e in client.get("/api/repairs").json["repairs"]]
 
 
+def _fake_detect(monkeypatch, dets):
+    """Make the detector return these detections (damage_type, confidence) for the next uploads."""
+    import detector
+    monkeypatch.setattr(detector, "detect", lambda img: {
+        "engine": "test", "engine_label": "test detector", "width": img.size[0], "height": img.size[1],
+        "detections": [{"damage_type": t, "confidence": c, "severity": "Low", "bbox": [10, 10, 60, 60]}
+                       for t, c in dets]})
+
+
+def _upload_form(client, data):
+    from sample_data import make_clean_road_image
+    buf = io.BytesIO()
+    make_clean_road_image(3).save(buf, "JPEG")
+    buf.seek(0)
+    return client.post("/api/detect", data={"image": (buf, "fixed.jpg"), **data}, content_type="multipart/form-data")
+
+
+def test_repaired_patch_with_weak_detections_closes_hazard(client, monkeypatch):
+    """A repaired spot often gives weak hits (patch seams). They must not become a new hazard."""
+    ev, _ = db.insert_event({"latitude": 12.8900, "longitude": 77.5600, "damage_type": "Pothole",
+                             "severity": "High", "confidence": 0.9}, merge_duplicates=False)
+    before = db.count_events()
+    _fake_detect(monkeypatch, [("Rough Road", 0.31), ("Longitudinal Crack", 0.27)])
+    r = _upload_form(client, {"latitude": "12.89003", "longitude": "77.56"})
+    assert r.status_code == 200, r.json
+    assert r.json["saved"] == [] and len(r.json["ignored_low_confidence"]) == 2
+    assert ev["id"] in [h["id"] for h in r.json["auto_repaired"]]
+    assert db.get_event(ev["id"])["status"] == "Repaired"
+    assert db.count_events() == before  # no new hazard was created
+
+
+def test_weak_detections_away_from_hazards_are_still_reported(client, monkeypatch):
+    _fake_detect(monkeypatch, [("Pothole", 0.3)])
+    r = _upload_form(client, {"latitude": "12.6000", "longitude": "77.9000"})
+    assert len(r.json["saved"]) == 1 and not r.json.get("ignored_low_confidence")
+
+
+def test_damage_still_there_keeps_hazard_open(client, monkeypatch):
+    ev, _ = db.insert_event({"latitude": 12.8950, "longitude": 77.5650, "damage_type": "Pothole",
+                             "severity": "High", "confidence": 0.9}, merge_duplicates=False)
+    _fake_detect(monkeypatch, [("Pothole", 0.8)])
+    r = _upload_form(client, {"latitude": "12.8950", "longitude": "77.5650", "verify_hazard_id": str(ev["id"])})
+    assert not r.json["auto_repaired"] and r.json["saved"][0]["merged_with_existing"]
+    assert db.get_event(ev["id"])["status"] != "Repaired"
+    assert db.get_event(ev["id"])["report_count"] == 2
+
+
+def test_verify_repair_closes_target_even_with_other_damage(client, monkeypatch):
+    """Pothole fixed, but a separate crack is visible: pothole closes, crack becomes its own report."""
+    ev, _ = db.insert_event({"latitude": 12.9000, "longitude": 77.5700, "damage_type": "Pothole",
+                             "severity": "High", "confidence": 0.9}, merge_duplicates=False)
+    _fake_detect(monkeypatch, [("Transverse Crack", 0.7)])
+    r = _upload_form(client, {"latitude": "12.9000", "longitude": "77.5700", "verify_hazard_id": str(ev["id"])})
+    assert [h["id"] for h in r.json["auto_repaired"]] == [ev["id"]]
+    assert len(r.json["saved"]) == 1 and not r.json["saved"][0]["merged_with_existing"]
+    assert db.get_event(r.json["saved"][0]["id"])["damage_type"] == "Transverse Crack"
+
+
+def test_citizen_repaired_photo_creates_no_hazard(anon, monkeypatch):
+    ev, _ = db.insert_event({"latitude": 12.9050, "longitude": 77.5750, "damage_type": "Pothole",
+                             "severity": "High", "confidence": 0.9}, merge_duplicates=False)
+    anon.post("/register", data={"agree": "1", "username": "fixwatcher", "password": "citizen-pass-1"})
+    assert anon.get("/api/me").json["user"]["role"] == "citizen"
+    before = db.count_events()
+    _fake_detect(monkeypatch, [("Rough Road", 0.35)])
+    r = _upload_form(anon, {"latitude": "12.9050", "longitude": "77.5750"})
+    assert r.status_code == 200, r.json
+    assert r.json["saved"] == [] and r.json["repair_needs_official"]
+    assert r.json["looks_repaired"][0]["id"] == ev["id"]
+    assert db.get_event(ev["id"])["status"] != "Repaired" and db.count_events() == before
+
+
 def test_exif_gps_is_used(client):
     from PIL import Image
     img, _ = make_synthetic_image("Pothole", seed=77)

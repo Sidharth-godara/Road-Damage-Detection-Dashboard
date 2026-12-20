@@ -395,8 +395,28 @@ def detect_upload():
     save = request.form.get("save", "true").lower() != "false"
     if save and not gps:
         return _bad("no location: this photo has no GPS. Use 'Use my current location' or click the map, then upload again")
-    if save and result["detections"]:
-        for d in result["detections"]:
+    dets = result["detections"]
+    target = None  # the hazard an official asked to re-check with "Verify repair"
+    if request.form.get("verify_hazard_id", "").strip().isdigit():
+        target = db.get_event(int(request.form["verify_hazard_id"]))
+        if target and target["status"] == "Repaired":
+            target = None
+    nearby = db.open_hazards_near(gps[0], gps[1]) if gps else []
+    if target and target["id"] not in [h["id"] for h in nearby]:
+        nearby.append({**target, "distance_m": round(db.haversine_m(gps[0], gps[1], target["latitude"],
+                                                                     target["longitude"]), 1)})
+    if nearby:
+        # This photo is of a spot that already has an open report, so it is most likely a re-check
+        # (is it fixed yet?). Weak hits here are what a fresh repair patch looks like to the model, so
+        # they are shown but neither saved as new hazards nor allowed to keep the old hazard open.
+        confident = [d for d in dets if d["confidence"] >= db.REPAIR_CONF]
+        result["ignored_low_confidence"] = [d for d in dets if d["confidence"] < db.REPAIR_CONF]
+    else:
+        confident = dets
+    result["repair_conf"] = db.REPAIR_CONF
+
+    if save:
+        for d in confident:
             ev, merged = db.insert_event({
                 "image_name": f.filename, "latitude": gps[0], "longitude": gps[1],
                 "damage_type": d["damage_type"], "severity": d["severity"], "confidence": d["confidence"],
@@ -404,16 +424,30 @@ def detect_upload():
                 "data_source": "upload", "notes": f"Detected by {result['engine_label']} ({location_source})",
             })
             saved.append({"id": ev["id"], "merged_with_existing": merged})
-    elif save and not auth.is_official():
-        result["repair_needs_official"] = True  # citizens can't close hazards; an official must verify
-    elif save:
-        # AI repair verification: the new photo of this spot shows NO damage, so every open
-        # hazard within VERIFY_RADIUS_M is marked Repaired and leaves the map (kept in history).
-        method = f"AI photo verification - {result['engine_label']}: no damage found"
-        for h in db.open_hazards_near(gps[0], gps[1]):
-            db.mark_repaired(h["id"], photo_rel, method)
-            auto_repaired.append({"id": h["id"], "damage_type": h["damage_type"],
-                                  "area": h["area"], "distance_m": h["distance_m"]})
+
+        # Which open hazards does this photo show as fixed?
+        if target:
+            # "Verify repair" on one hazard: it is fixed if the photo no longer shows THAT damage,
+            # even if it shows some other, unrelated damage (which was saved above as a new report).
+            fixed = [h for h in nearby if h["id"] == target["id"]
+                     and not any(db.same_damage(d["damage_type"], h["damage_type"]) for d in confident)]
+        elif not confident:
+            fixed = nearby  # an ordinary upload with no real damage: everything within the radius is fixed
+        else:
+            fixed = []
+        if fixed and not auth.is_official():
+            result["repair_needs_official"] = True  # citizens can't close hazards; an official must verify
+            result["looks_repaired"] = [{"id": h["id"], "damage_type": h["damage_type"]} for h in fixed]
+        elif fixed:
+            # AI repair verification: marked Repaired and removed from the map (kept in history).
+            method = f"AI photo verification - {result['engine_label']}: " + (
+                "no damage found" if not dets else f"no damage above {int(db.REPAIR_CONF * 100)}% confidence")
+            for h in fixed:
+                db.mark_repaired(h["id"], photo_rel, method)
+                auto_repaired.append({"id": h["id"], "damage_type": h["damage_type"],
+                                      "area": h["area"], "distance_m": h["distance_m"]})
+        elif not confident and not dets and not auth.is_official():
+            result["repair_needs_official"] = True
     result["auto_repaired"] = auto_repaired
     result["verify_radius_m"] = db.VERIFY_RADIUS_M
     try:
@@ -475,7 +509,7 @@ def meta():
                     "statuses": db.STATUSES, "data_sources": db.DATA_SOURCES,
                     "areas": db.all_areas(), "detector": detector.engine_info(),
                     "map_center": [12.9716, 77.5946], "verify_radius_m": db.VERIFY_RADIUS_M,
-                    "heic_supported": detector.HEIC_SUPPORTED})
+                    "repair_conf": db.REPAIR_CONF, "heic_supported": detector.HEIC_SUPPORTED})
 
 
 @app.errorhandler(413)
