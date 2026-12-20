@@ -222,10 +222,19 @@ def test_repaired_patch_with_weak_detections_closes_hazard(client, monkeypatch):
     assert db.count_events() == before  # no new hazard was created
 
 
-def test_weak_detections_away_from_hazards_are_still_reported(client, monkeypatch):
-    _fake_detect(monkeypatch, [("Pothole", 0.3)])
+def test_clean_road_with_weak_detection_is_not_a_hazard(client, monkeypatch):
+    """A clean road where the model sees a weak 'pothole' in the roadside grass: nothing is saved."""
+    before = db.count_events()
+    _fake_detect(monkeypatch, [("Pothole", 0.38)])
     r = _upload_form(client, {"latitude": "12.6000", "longitude": "77.9000"})
-    assert len(r.json["saved"]) == 1 and not r.json.get("ignored_low_confidence")
+    assert r.json["detections"] == [] and r.json["saved"] == []
+    assert len(r.json["ignored_low_confidence"]) == 1 and db.count_events() == before
+
+
+def test_confident_detection_away_from_hazards_is_reported(client, monkeypatch):
+    _fake_detect(monkeypatch, [("Pothole", 0.6)])
+    r = _upload_form(client, {"latitude": "12.6100", "longitude": "77.9100"})
+    assert len(r.json["saved"]) == 1 and not r.json["ignored_low_confidence"]
 
 
 def test_damage_still_there_keeps_hazard_open(client, monkeypatch):

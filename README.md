@@ -311,9 +311,9 @@ Every filter updates the map, tiles, charts, priority list, table **and** the ex
    * Upload a **new photo of the same spot** (or click **Repaired? Verify with a new photo** in a hazard's popup).
    * If the detector finds **no damage** in the photo, every open hazard within **25 m** of the photo's location is
      marked **Repaired** automatically and disappears from the map.
-   * Near an open hazard, detections below **50 % confidence** are ignored (set `RDD_REPAIR_CONF` to change it).
-     A fresh asphalt patch and its seams often give the model weak hits like these; they no longer create a new
-     hazard on top of the one that was just fixed.
+   * Detections below **45 % confidence** are ignored everywhere (set `RDD_MIN_CONF` to change it). The model
+     gives weak hits like these on clean roads (roadside grass, fences, shadows) and on a fresh asphalt patch, so
+     they no longer create a new hazard, and they can't keep a repaired hazard open.
    * With **Verify with a new photo**, only that hazard is checked: it is marked Repaired if the photo no longer shows
      that damage (cracks count as one kind, potholes and rough road as another). Other, unrelated damage in the
      same photo is saved as its own report.

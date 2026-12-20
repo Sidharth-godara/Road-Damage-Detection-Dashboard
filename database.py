@@ -167,10 +167,11 @@ NEW_COLUMNS = {"repaired_at": "TEXT", "repair_image": "TEXT", "repair_method": "
 # A clean photo within this distance of an open hazard verifies it as repaired.
 VERIFY_RADIUS_M = 25
 
-# Near an open hazard, a detection below this confidence is not counted as damage. A repaired
-# spot (fresh asphalt patch, its seams, wet edges) often gives the model weak hits like these;
-# counting them created a NEW hazard on top of the one that was just fixed.
-REPAIR_CONF = float(os.environ.get("RDD_REPAIR_CONF", "0.5"))
+# An uploaded photo's detection below this confidence is not counted as damage: it is listed as a
+# weak detection but never saved as a hazard, and it can't keep an old hazard open. The model gives
+# weak hits like these on clean roads (roadside grass, fences, shadows) and on repaired spots (a
+# fresh asphalt patch and its seams), which used to be saved as new hazards.
+MIN_CONF = float(os.environ.get("RDD_MIN_CONF", "0.45"))
 
 # Damage types the model often mixes up are treated as the same damage when checking a repair.
 DAMAGE_FAMILY = {"Pothole": "hole", "Rough Road": "hole",
