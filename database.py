@@ -167,6 +167,20 @@ NEW_COLUMNS = {"repaired_at": "TEXT", "repair_image": "TEXT", "repair_method": "
 # A clean photo within this distance of an open hazard verifies it as repaired.
 VERIFY_RADIUS_M = 25
 
+# Near an open hazard, a detection below this confidence is not counted as damage. A repaired
+# spot (fresh asphalt patch, its seams, wet edges) often gives the model weak hits like these;
+# counting them created a NEW hazard on top of the one that was just fixed.
+REPAIR_CONF = float(os.environ.get("RDD_REPAIR_CONF", "0.5"))
+
+# Damage types the model often mixes up are treated as the same damage when checking a repair.
+DAMAGE_FAMILY = {"Pothole": "hole", "Rough Road": "hole",
+                 "Longitudinal Crack": "crack", "Transverse Crack": "crack", "Alligator Crack": "crack",
+                 "Damaged Manhole": "manhole", "Broken Speed Bump": "bump"}
+
+
+def same_damage(type_a, type_b):
+    return DAMAGE_FAMILY.get(type_a, type_a) == DAMAGE_FAMILY.get(type_b, type_b)
+
 
 def init_db():
     with get_conn() as conn:

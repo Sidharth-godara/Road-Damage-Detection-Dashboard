@@ -294,7 +294,10 @@ let locSource = "picked on map";
 
 function setLocStatus(msg, cls) { $("locStatus").textContent = msg; $("locStatus").className = "locstatus " + (cls || ""); }
 
+let verifyHazardId = null;  // set while re-checking one hazard with "Verify repair"
+
 function showReport(on, hazard) {
+  verifyHazardId = on && hazard ? hazard.id : null;
   $("reportView").hidden = !on;
   $("priorityView").hidden = on;
   document.body.classList.toggle("reporting", on);
@@ -313,8 +316,9 @@ function showReport(on, hazard) {
   $("reportTitle").textContent = hazard ? "Verify repair with a new photo" : "Report road damage";
   if (hazard) {
     $("verifyNote").innerHTML = `Upload a fresh photo of <b>${esc(hazard.damage_type)} #${hazard.id}</b> (${esc(hazard.area)}).
-      If the AI finds <b>no damage</b>, every open hazard within ${state.meta.verify_radius_m} m of the photo is marked
-      repaired and removed from the map. If damage is still there, it stays and its report count goes up.`;
+      If the AI no longer finds this ${esc(hazard.damage_type.toLowerCase())}, it is marked repaired and removed from the map.
+      Weak detections (below ${Math.round((state.meta.repair_conf || 0.5) * 100)}% confidence, typical of a fresh repair patch)
+      are ignored. If the damage is still there, it stays and its report count goes up.`;
     setPick(hazard.latitude, hazard.longitude, "hazard location");
     map.setView([hazard.latitude, hazard.longitude], 17);
   }
@@ -413,6 +417,7 @@ $("reportForm").addEventListener("submit", async (ev) => {
   if ($("rLat").value && $("rLng").value) {
     fd.append("latitude", $("rLat").value); fd.append("longitude", $("rLng").value); fd.append("location_source", locSource);
   }
+  if (verifyHazardId) fd.append("verify_hazard_id", verifyHazardId);
   $("btnDetect").disabled = true;
   $("btnDetect").textContent = "Detecting…";
   try {
@@ -422,17 +427,23 @@ $("reportForm").addEventListener("submit", async (ev) => {
     const items = r.detections.map((d) => `<li>${esc(d.damage_type)} - <span class="sev ${d.severity}">${d.severity}</span> (${(d.confidence * 100).toFixed(0)}%)</li>`).join("");
     const merged = r.saved.filter((s) => s.merged_with_existing).length;
     const loc = r.location ? `${r.location.map((x) => x.toFixed(6)).join(", ")} (${esc(r.location_source)})` : "";
+    const ignored = (r.ignored_low_confidence || []).length;
     let html = r.detections.length
-      ? `<p class="ok"><b>${r.detections.length} damage(s) found</b> by ${esc(r.engine_label)}.</p><ul>${items}</ul>
-         <p class="ok">Saved at ${loc}${merged ? `; ${merged} merged with an existing report at this spot (still not repaired)` : ""}.</p>`
+      ? `<p class="ok"><b>${r.detections.length} possible damage(s) found</b> by ${esc(r.engine_label)}.</p><ul>${items}</ul>`
       : `<p class="ok"><b>No damage found</b> by ${esc(r.engine_label)}.</p>`;
-    if (!r.detections.length) {
-      html += r.auto_repaired.length
-        ? `<div class="repaired-msg">&#10004; <b>Repair verified by AI.</b> ${r.auto_repaired.map((h) =>
-            `${esc(h.damage_type)} #${h.id} (${h.distance_m} m away)`).join(", ")} marked <b>Repaired</b> and removed from the map. See Repair history.</div>`
-        : r.repair_needs_official
-        ? `<p class="hint">Thank you. Only a municipal official can mark a hazard as repaired, so nothing was changed.</p>`
-        : `<p class="hint">No open hazard within ${r.verify_radius_m} m of ${loc}, so nothing was changed.</p>`;
+    if (ignored) html += `<p class="hint">${ignored} weak detection(s) below ${Math.round(r.repair_conf * 100)}% confidence were
+      ignored, because this spot already has an open report and a fresh repair patch often looks like this to the AI.</p>`;
+    if (r.saved.length) html += `<p class="ok">Saved at ${loc}${merged ? `; ${merged} merged with an existing report at this spot (still not repaired)` : ""}.</p>`;
+    if (r.auto_repaired.length) {
+      html += `<div class="repaired-msg">&#10004; <b>Repair verified by AI.</b> ${r.auto_repaired.map((h) =>
+            `${esc(h.damage_type)} #${h.id} (${h.distance_m} m away)`).join(", ")} marked <b>Repaired</b> and removed from the map. See Repair history.</div>`;
+    } else if (r.repair_needs_official) {
+      html += r.looks_repaired && r.looks_repaired.length
+        ? `<p class="hint">Thank you. This looks repaired (${r.looks_repaired.map((h) => `${esc(h.damage_type)} #${h.id}`).join(", ")}),
+           but only a municipal official can mark a hazard as repaired, so nothing was changed.</p>`
+        : `<p class="hint">Thank you. Only a municipal official can mark a hazard as repaired, so nothing was changed.</p>`;
+    } else if (!r.saved.length) {
+      html += `<p class="hint">No open hazard within ${r.verify_radius_m} m of ${loc}, so nothing was changed.</p>`;
     }
     if (r.engine === "heuristic") html += `<p class="hint">&#9888; This result is from the rule-based demo detector, which is often wrong on
       real photos. If the type is wrong, correct it in the marker's popup. For real AI detection, train the YOLO model
