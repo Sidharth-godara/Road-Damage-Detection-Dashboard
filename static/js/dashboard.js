@@ -317,7 +317,7 @@ function showReport(on, hazard) {
   if (hazard) {
     $("verifyNote").innerHTML = `Upload a fresh photo of <b>${esc(hazard.damage_type)} #${hazard.id}</b> (${esc(hazard.area)}).
       If the AI no longer finds this ${esc(hazard.damage_type.toLowerCase())}, it is marked repaired and removed from the map.
-      Weak detections (below ${Math.round((state.meta.repair_conf || 0.5) * 100)}% confidence, typical of a fresh repair patch)
+      Weak detections (below ${Math.round((state.meta.min_conf || 0.45) * 100)}% confidence, typical of a fresh repair patch)
       are ignored. If the damage is still there, it stays and its report count goes up.`;
     setPick(hazard.latitude, hazard.longitude, "hazard location");
     map.setView([hazard.latitude, hazard.longitude], 17);
@@ -431,8 +431,8 @@ $("reportForm").addEventListener("submit", async (ev) => {
     let html = r.detections.length
       ? `<p class="ok"><b>${r.detections.length} possible damage(s) found</b> by ${esc(r.engine_label)}.</p><ul>${items}</ul>`
       : `<p class="ok"><b>No damage found</b> by ${esc(r.engine_label)}.</p>`;
-    if (ignored) html += `<p class="hint">${ignored} weak detection(s) below ${Math.round(r.repair_conf * 100)}% confidence were
-      ignored, because this spot already has an open report and a fresh repair patch often looks like this to the AI.</p>`;
+    if (ignored) html += `<p class="hint">${ignored} weak detection(s) below ${Math.round(r.min_conf * 100)}% confidence were
+      ignored. The AI gives weak hits like these on clean roads (grass, fences, shadows) and fresh repair patches.</p>`;
     if (r.saved.length) html += `<p class="ok">Saved at ${loc}${merged ? `; ${merged} merged with an existing report at this spot (still not repaired)` : ""}.</p>`;
     if (r.auto_repaired.length) {
       html += `<div class="repaired-msg">&#10004; <b>Repair verified by AI.</b> ${r.auto_repaired.map((h) =>
